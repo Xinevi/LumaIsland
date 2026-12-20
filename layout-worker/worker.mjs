@@ -1,4 +1,6 @@
-const model = "gemini-3.1-flash-lite";
+const primary = "gemini-3.1-flash-lite";
+const fallback = "gemini-helium";
+const intersects = (a,b) => a[0]<b[2] && b[0]<a[2] && a[1]<b[3] && b[1]<a[3];
 const reply = (status, body = "-") => new Response(body, {status, headers: {"Cache-Control":"no-store"}});
 const rect = r => Array.isArray(r) && r.length===4 &&
   r.every(n=>Number.isInteger(n)&&n>=0&&n<=100) && r[0]<r[2] && r[1]<r[3];
@@ -19,21 +21,36 @@ export default {
   if(!(await env.CLIENT.limit({key:request.headers.get("CF-Connecting-IP")||"unknown"})).success ||
      !(await env.TOTAL.limit({key:"layout"})).success)return reply(429);
   // Never forward client headers, arbitrary strings, images or prompt text.
-  const prompt="Choose an unobtrusive overlay position. Rectangles are [left,top,right,bottom] on a 100 by 100 screen. Prefer zero overlap with controls, avoid dense regions, then minimize distance from slot 0. Output only one digit, the zero-based slot index. Slots="+JSON.stringify(slots)+" Controls="+JSON.stringify(avoid);
+  const ids=slots.map((_,i)=>String(i));
+  const clear=ids.filter(i=>!avoid.some(r=>intersects(slots[i],r)));
+  // Rounding to a 100x100 grid can close a narrow gap. Only the client
+  // can settle those ties using the original pixel coordinates.
+  const safe=clear.length?clear:ids;
+  const prompt="Pick a free overlay slot away from dense controls. Prefer closer to top center when tied. Return one digit. Allowed IDs and rectangles [left,top,right,bottom] on a 100x100 screen: "+JSON.stringify(safe.map(i=>[i,slots[i]]))+" Controls: "+JSON.stringify(avoid);
   if(!/^[A-Za-z0-9._-]{25,180}$/.test(env.GEMINI_API_KEY.trim()))return reply(503,"config");
-  try{
+  const started=Date.now();
+  for(const model of [primary,fallback]){
+   const remaining=5350-(Date.now()-started);
+   if(remaining<500)break;
+   try{
    const res=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",{
-    method:"POST",redirect:"manual",signal:AbortSignal.timeout(5500),headers:{"x-goog-api-key":env.GEMINI_API_KEY.trim(),"Content-Type":"application/json"},
+    method:"POST",redirect:"manual",signal:AbortSignal.timeout(model===primary?1550:remaining),headers:{"x-goog-api-key":env.GEMINI_API_KEY.trim(),"Content-Type":"application/json"},
 
     body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{
-     maxOutputTokens:128,responseMimeType:"text/x.enum",responseSchema:{type:"STRING",enum:["0","1","2","3","4","5","6"]},
+     maxOutputTokens:512,responseMimeType:"text/x.enum",responseSchema:{type:"STRING",enum:safe},
      thinkingConfig:{thinkingLevel:"minimal"}
     }})
    });
-   if(!res.ok)return reply(res.status===429?429:502, "upstream-"+res.status);
+   if(res.status===429)return reply(429);
+   if(!res.ok){
+    if(res.status>=500||res.status===404)continue;
+    return reply(502);
+   }
    const json=await res.json();
    const answer=json.candidates?.[0]?.content?.parts?.find(p=>!p.thought&&p.text)?.text?.trim();
-   return /^[0-6]$/.test(answer)?reply(200,answer):reply(502,"format");
-  }catch(e){return reply(502,e.name==="TypeError"?"type":e.name==="SyntaxError"?"shape":"network");}
+   if(safe.includes(answer))return new Response(answer,{headers:{"Cache-Control":"no-store","X-Layout-Model":model}});
+   }catch{ /* transient failure: try the backup within the same deadline */ }
+  }
+  return reply(502);
  }
 };
