@@ -18,3 +18,18 @@ foreach($scale in 1.0,1.25,1.5){
  "ok width=$($area.Width) scale=$scale crowded=$pick rect=$rect"
  }
 }
+# A video tile outranks text even if no candidate is completely empty.
+$a=[Drawing.Rectangle]::new(0,0,1600,900)
+$o=[Drawing.Rectangle]::new(610,30,380,184)
+$z=$t.GetMethod('WindowZones',$flags).Invoke($null,@($a,$a,1.0,$true,$false))
+$video=[Drawing.Rectangle]::new(430,100,1170,800)
+$z.ProtectVideo($video)
+$z.Add([Drawing.Rectangle]::new(0,0,430,900))
+$n=$t.GetMethod('Choose',$flags).Invoke($null,@($a,$o,$z))
+$slot=$t.GetMethod('Slot',$flags).Invoke($null,@($a,$o,$n))
+if($slot.IntersectsWith($video) -or $n -notin 4,7,10){throw 'Discord tile overlap'}
+foreach($cls in 'tileChild_test','wrapper_random videoWrapper_test','pictureInPictureVideo'){
+ if(!$t.GetMethod('VideoClass',$flags).Invoke($null,@($cls))){throw "Unrecognized $cls"}
+}
+if($t.GetMethod('VideoClass',$flags).Invoke($null,@('wrapper_random'))){throw 'False positive'}
+'Discord layout OK'

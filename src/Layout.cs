@@ -26,8 +26,10 @@ sealed partial class IslandAssist {
   if(area.Width<original.Width+32||area.Height<original.Height+24)return null;
   var slots=Enumerable.Range(0,7).Select(i=>Slot(area,original,i)).ToArray();
   if(slots.Any(s=>!area.Contains(s)))return null;
-  var rows=boxes.Where(b=>slots.Any(s=>b.IntersectsWith(s)))
-    .OrderByDescending(b=>b.IntersectsWith(original)).ThenByDescending(b=>(long)b.Width*b.Height)
+  var zones=boxes as Obstacles;
+  var rows=boxes.Where(b=>slots.Any(s=>b.IntersectsWith(s))||(zones!=null&&zones.video.Contains(b)))
+    .OrderByDescending(b=>zones!=null&&zones.video.Contains(b))
+    .ThenByDescending(b=>b.IntersectsWith(original)).ThenByDescending(b=>(long)b.Width*b.Height)
     .Take(32).Select(b=>Grid(b,area)).Where(b=>b!=null).ToArray();
   if(rows.Length==0)return null;
   return new JavaScriptSerializer().Serialize(new[]{slots.Select(s=>Grid(s,area)).ToArray(),rows});

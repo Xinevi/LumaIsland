@@ -72,6 +72,11 @@ sealed partial class IslandAssist:NativeWindow {
  // Keep their geometry separate from ordinary labels even on crowded screens.
  sealed class Obstacles:List<Rectangle>{
   public readonly List<Rectangle> chrome=new List<Rectangle>(),controls=new List<Rectangle>();
+  public readonly List<Rectangle> video=new List<Rectangle>();
+  public void ProtectVideo(Rectangle r){
+   if(video.Contains(r))return;
+   video.Add(r);Add(r);
+  }
   public void Reserve(Rectangle r){if(r.Width>0&&r.Height>0){chrome.Add(r);Add(r);}}
  }
  [DllImport("user32")]static extern uint GetDpiForWindow(IntPtr h);
@@ -100,26 +105,53 @@ sealed partial class IslandAssist:NativeWindow {
   for(int i=-1;i<12;i++){
    Rectangle q=Slot(area,original,i+1);
    if(!area.Contains(q))continue;
-   int rank=z==null?0:z.chrome.Any(r=>r.IntersectsWith(q))?2:z.controls.Any(r=>r.IntersectsWith(q))?1:0;
+   int rank=z==null?0:(z.chrome.Any(r=>r.IntersectsWith(q))?4:0)
+     +(z.video.Any(r=>r.IntersectsWith(q))?2:0)+(z.controls.Any(r=>r.IntersectsWith(q))?1:0);
    if(rank>bestRank)continue;
    double score=(Math.Abs(q.Left-original.Left)+Math.Abs(q.Top-original.Top))*.001+(i>=6?10:0);
    if(i>=6&&i%3==1)score+=4; // Avoid the middle of the document on ties.
+   if(z!=null&&z.video.Count>0){
+    foreach(var frame in z.video){
+     var overlap=Rectangle.Intersect(q,frame);
+     score+=(double)overlap.Width*overlap.Height*1000;
+    }
+    if(i>=0&&i%3==1)score+=100000;
+   }
    foreach(Rectangle r in boxes){var a=Rectangle.Intersect(q,r);score+=(double)a.Width*a.Height;}
    if(rank<bestRank||score<min){bestRank=rank;min=score;best=i+1;}
   }return best;
  }
- static List<Rectangle> Bounds(IntPtr h){
+ static List<Rectangle> Bounds(IntPtr h){return ReadBounds(h,false);}
+ static bool VideoClass(string cls){
+  if(String.IsNullOrEmpty(cls))return false;
+  foreach(string part in cls.Split(' ')){
+   string role=part.Split('_')[0];
+   if(role=="videoWrapper"||role=="tileChild"||role=="streamVideo"||role=="pictureInPictureVideo")return true;
+  }
+  return false;
+ }
+ static Obstacles ReadBounds(IntPtr h,bool discord){
   var rects=new Obstacles();
   var req=new CacheRequest();req.Add(A.BoundingRectangleProperty);req.Add(A.IsOffscreenProperty);req.Add(A.ControlTypeProperty);
+  if(discord)req.Add(A.ClassNameProperty);
   req.AutomationElementMode=AutomationElementMode.None;
   var root=A.FromHandle(h);
   using(req.Activate()){
-   foreach(A c in All(root,new OrCondition(Is(CT.Edit),Is(CT.Button),Is(CT.ComboBox),Is(CT.SplitButton),
+   Condition filter=new OrCondition(Is(CT.Edit),Is(CT.Button),Is(CT.ComboBox),Is(CT.SplitButton),
      Is(CT.CheckBox),Is(CT.RadioButton),Is(CT.TabItem),Is(CT.MenuItem),Is(CT.Hyperlink),Is(CT.Slider),
-     Is(CT.ProgressBar),Is(CT.Spinner),Is(CT.StatusBar),Is(CT.Text),new PropertyCondition(A.HasKeyboardFocusProperty,true)))){
+     Is(CT.ProgressBar),Is(CT.Spinner),Is(CT.StatusBar),Is(CT.Text),new PropertyCondition(A.HasKeyboardFocusProperty,true));
+   if(discord)filter=new OrCondition(filter,Is(CT.Group),Is(CT.Image),Is(CT.Pane),Is(CT.Custom));
+   foreach(A c in All(root,filter)){
     var b=c.Cached.BoundingRectangle;if(b.IsEmpty||c.Cached.IsOffscreen||b.Width<3||b.Height<3)continue;
     if(c.Cached.ControlType==CT.Text && (b.Height>100||b.Width>800))continue;
     var box=Rectangle.FromLTRB((int)Math.Floor(b.Left)-6,(int)Math.Floor(b.Top)-6,(int)Math.Ceiling(b.Right)+6,(int)Math.Ceiling(b.Bottom)+6);
+    if(discord){
+     var type=c.Cached.ControlType;
+     if(b.Width>=96&&b.Height>=54&&VideoClass(c.Cached.ClassName)){
+      rects.ProtectVideo(box);continue;
+     }
+     if(type==CT.Group||type==CT.Image||type==CT.Pane||type==CT.Custom)continue;
+    }
     rects.Add(box);
     if(c.Cached.ControlType!=CT.Text)rects.controls.Add(box);
    }
@@ -236,7 +268,8 @@ sealed partial class IslandAssist:NativeWindow {
       return true;
     },IntPtr.Zero);
     if(tracking||win.IntersectsWith(original)||blockers.Any(b=>b.IntersectsWith(original))){
-     var items=(Obstacles)Bounds(h);
+     var items=ReadBounds(h,name.StartsWith("Discord",StringComparison.OrdinalIgnoreCase));
+     blockers.video.AddRange(items.video);
      blockers.AddRange(items);blockers.controls.AddRange(items.controls);
     }
     scanMs=(int)Math.Max(1300,Math.Min(6500,cost.ElapsedMilliseconds*12));
