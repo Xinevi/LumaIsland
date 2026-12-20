@@ -8956,6 +8956,9 @@ std::atomic<int> cpu{-1};
  }
 }
 namespace PlayerLaunch {
+ std::atomic<int> openMask{0};
+ int service(const std::wstring&);
+ bool opened(int app){return (openMask.load()&(1<<app))!=0;}
  std::atomic<int> target{0}, generation{0};
  std::atomic<double> started{0},holdUntil{0};
  bool matches(int app,const std::wstring& source){
@@ -8965,11 +8968,12 @@ namespace PlayerLaunch {
     return app==1?(is(L"spotify.exe")||is(L"spotifyab.spotifymusic_zpdnekdrzrea0!spotify")):
         app==2&&(is(L"ru.yandex.desktop.music")||is(L"яндекс музыка.exe")||is(L"yandexmusic.exe"));
  }
+ int service(const std::wstring& id){return matches(1,id)?1:matches(2,id)?2:0;}
  void select(int app){
     ++generation;
-    started=NowSeconds();holdUntil=app?NowSeconds()+15:0;
+    started=NowSeconds();holdUntil=app?NowSeconds()+47:0;
     target=app;
-    if(app)Assist::send(app==1?23:22,generation.load());
+    if(app)Assist::send(app==1?23:22,generation.load());else Assist::send(29,0);
  }
 }
 // Set whenever the layered surface may no longer match what the renderer thinks is on it
@@ -17947,7 +17951,8 @@ DWORD WINAPI LyricsThreadProc(void*) {
 // MinGW only forward-declares IAudioMeterInformation. Only the first method is used.
 struct PlayerPeak : IUnknown {virtual HRESULT STDMETHODCALLTYPE GetPeakValue(float*)=0;};
 constexpr GUID playerPeakId={0xc02216f6,0x8c67,0x4b5b,{0x9d,0x00,0xd0,0x08,0xe7,0x3e,0x00,0x64}};
-ComPtr<PlayerPeak> PlayerMeter(IMMDeviceEnumerator* enumerator,int app){
+ComPtr<PlayerPeak> PlayerMeter(IMMDeviceEnumerator* enumerator,int app,ComPtr<ISimpleAudioVolume>* volume=nullptr){
+    ComPtr<ISimpleAudioVolume> inactive;
     ComPtr<IMMDeviceCollection> devices;
     UINT count=0;
     if(!enumerator||FAILED(enumerator->EnumAudioEndpoints(eRender,DEVICE_STATE_ACTIVE,&devices))||
@@ -17961,14 +17966,52 @@ ComPtr<PlayerPeak> PlayerMeter(IMMDeviceEnumerator* enumerator,int app){
         for(int j=0;j<n;j++){
             ComPtr<IAudioSessionControl> c;ComPtr<IAudioSessionControl2> ctrl;
             AudioSessionState status{};DWORD pid=0;std::wstring path;
-            if(FAILED(sessions->GetSession(j,&c))||FAILED(c->GetState(&status))||status!=AudioSessionStateActive||
+            if(FAILED(sessions->GetSession(j,&c))||FAILED(c->GetState(&status))||status==AudioSessionStateExpired||
                FAILED(c.As(&ctrl))||FAILED(ctrl->GetProcessId(&pid))||!ProcessImageNameForPid(pid,&path))continue;
             if(!PlayerLaunch::matches(app,path.substr(path.find_last_of(L"\\/")+1)))continue;
+            if(volume){
+                if(status==AudioSessionStateActive && SUCCEEDED(c.As(volume)))return {};
+                if(!inactive)c.As(&inactive);
+                continue;
+            }
+            if(status!=AudioSessionStateActive)continue;
             ComPtr<PlayerPeak> meter;
             if(SUCCEEDED(c->QueryInterface(playerPeakId,reinterpret_cast<void**>(meter.GetAddressOf()))))return meter;
         }
     }
+    if(volume)*volume=inactive;
     return {};
+}
+
+namespace PlayerVolume {
+ std::atomic<int> level[3]{{-1},{-1},{-1}},delta[3]{},query{0};
+ std::atomic<bool> busy{false};
+ void request(int app,int change=0){
+    if(!app)return;
+    if(change)delta[app]+=change;
+    query.fetch_or(1<<app);
+    if(busy.exchange(true))return;
+    std::thread([]{
+        HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+        ComPtr<IMMDeviceEnumerator> devices;
+        CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(&devices));
+        do{
+            int mask=query.exchange(0);
+            for(int i=1;i<=2;i++)if(mask&(1<<i)){
+                ComPtr<ISimpleAudioVolume> vol;PlayerMeter(devices.Get(),i,&vol);
+                int change=delta[i].exchange(0),current=-1;float value=0;
+                if(vol && SUCCEEDED(vol->GetMasterVolume(&value))){
+                    current=std::clamp(int(std::round(value*10)),0,10);
+                    if(change && SUCCEEDED(vol->SetMasterVolume(std::clamp(current+change,0,10)/10.f,nullptr))
+                       && SUCCEEDED(vol->GetMasterVolume(&value)))current=int(std::round(value*10));
+                }
+                if(level[i].exchange(current)!=current)g_contentDirty=true;
+            }
+            busy=false;
+        }while(query.load()&&!busy.exchange(true));
+        devices.Reset();if(SUCCEEDED(hr))CoUninitialize();
+    }).detach();
+ }
 }
 
 int PlayingService(){
@@ -27496,7 +27539,7 @@ private:
             txt(d.failed?L"Ошибка теста · повторите":d.running?L"Яндекс · идёт замер…":d.at.empty()?L"Нет данных":L"Замер "+d.at,25,138,181,26,10,mut);
             box(211,136,136,29,true,6);mid(d.running?L"Измеряем…":remain?L"Через "+std::to_wstring(remain)+L" с":L"Измерить",215,136,128,29,11,hue);
         }else if(card==11){
-          title(L"Настройки",L"Luma Island  ·  1.0");
+          title(L"Настройки",L"Luma Island  ·  1.0.1");
           const wchar_t* labels[]={L"Меню и виджеты  ›",L"Все параметры  ›",autoMeter?L"Замер · 10 мин":L"Замер · вручную",L"Звук · Skydive",L"Виджеты",L"KDE Connect"};
           for(int i=0;i<6;i++){
               float x=i%2?191:22,y=40+(i/2)*43.f;
@@ -27960,13 +28003,16 @@ private:
             paint->SetColor(WithAlpha(ink,.10f));target_->FillRoundedRectangle(box,paint);
             paint->SetColor(WithAlpha(ink,.23f));target_->DrawRoundedRectangle(box,paint,.8f);
             if(app)icon(app,x+(app==1?39:28),148,12);
-            label(t,x+(app?28:0),130,app?130:158,36,12);
+            if(app && PlayerLaunch::opened(app)){
+                paint->SetColor(WithAlpha(base,.45f));target_->FillRoundedRectangle(box,paint);
+                label(L"Открыто",x+28,130,130,36,11);
+            }else label(t,x+(app?28:0),130,app?130:158,36,12);
         };
         if(service){
             paint->SetColor(WithAlpha(base,.25f));target_->FillRectangle({0,0,380,184},paint);
             icon(service,60,63,26);
             label(service==1?L"Spotify":L"Я. Музыка",95,30,244,37,18);
-            label(NowSeconds()-PlayerLaunch::started.load()<11?L"Подключаем плеер…":L"Включи трек в приложении",86,67,265,30,11);
+            label(NowSeconds()-PlayerLaunch::started.load()<45?L"Подключаем плеер…":L"Включи трек в приложении",86,67,265,30,11);
             chip(0,24,L"К часам");chip(0,192,L"Воспроизвести");
         }else{
         line(timeText,timeDashboardFormat_.Get(),25,ty,suffix.empty()?197.f:164.f,70,ink);
@@ -28775,6 +28821,18 @@ private:
                                   D2D1::Point2F(cx + MediaLayout::kControlSpacing, cy),
                                   now);
                 DrawSourceDock(state, rect, now);  // stays still during a switch
+                if(int app=PlayerLaunch::service(state.media.sourceAppUserModelId)){
+                    float left=rect.right-103;
+                    auto pill=D2D1::RoundedRect({left,cy-14,left+76,cy+14},14,14);
+                    auto brush=AcquireBrush(WithAlpha(material_.textPrimary,.10f));
+                    target_->FillRoundedRectangle(pill,brush);
+                    int v=PlayerVolume::level[app].load();
+                    auto item=[&](float dx,const std::wstring& t,float size){
+                        SkyUI::FittedText(SkyUiFor(settings,1),t,size,DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                          {left+dx,cy-14,left+dx+24,cy+14},WithAlpha(material_.textPrimary,v<0?.48f:.93f),DWRITE_TEXT_ALIGNMENT_CENTER);
+                    };
+                    item(1,L"−",14);item(26,v<0?L"—":std::to_wstring(v),11);item(51,L"+",14);
+                }
                 target_->SetTransform(playerZoneOldTransform);
                 if (sideLyricsExtra > 1.0f) {
                     DrawMediaSideLyrics(state,
@@ -35915,22 +35973,37 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             return 0;
 
         case Assist::msg:
+            if(wParam==30){if(PlayerLaunch::openMask.exchange(int(lParam))!=int(lParam))g_contentDirty=true;return 0;}
             if(wParam==24&&((lParam&3)==1||(lParam&3)==2)){
                 const int app=int(lParam&3),gen=int(lParam>>2);
                 if(gen!=PlayerLaunch::generation.load())return 0;
                 std::thread([app,gen]{
                     try{winrt::init_apartment(winrt::apartment_type::multi_threaded);
                         auto mgr=winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
-                        for(int i=0;i<22;++i){
+                        int consecutive=0,tries=0;
+                        for(int i=0;i<90;++i){
                             if(gen!=PlayerLaunch::generation.load())return;
-                            for(auto const& session:mgr.GetSessions()){
-                                std::wstring source(session.SourceAppUserModelId());
-                                if(!PlayerLaunch::matches(app,source))continue;
-                                if(gen!=PlayerLaunch::generation.load())return;
-                                RequestMediaSource(source);
-                                if(session.GetPlaybackInfo().PlaybackStatus()==winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing||session.TryPlayAsync().get())return;
-                                if(!PlayerLaunch::target.load())return;
-                            }
+                            bool playing=false;
+                            try{
+                                for(auto const& session:mgr.GetSessions()){
+                                    std::wstring source(session.SourceAppUserModelId());
+                                    if(!PlayerLaunch::matches(app,source))continue;
+                                    if(gen!=PlayerLaunch::generation.load())return;
+                                    auto info=session.GetPlaybackInfo();
+                                    playing=info.PlaybackStatus()==winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+                                    if(playing){
+                                        if(!consecutive)RequestMediaSource(source);
+                                        break;
+                                    }
+                                    if(tries<2 && i%3==0 && info.Controls().IsPlayEnabled()){
+                                        ++tries;session.TryPlayAsync().get();
+                                    }
+                                }
+                            }catch(...){playing=false;}
+                            // A transient session on startup may accept Play and disappear.
+                            // Only stop the accessibility fallback after sustained playback.
+                            consecutive=playing?consecutive+1:0;
+                            if(consecutive>=3){Assist::send(29,gen);return;}
                             Sleep(500);
                         }
                     }catch(...){}
@@ -36453,6 +36526,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     float x=cp.x*380.f/cp.width,y=cp.y*184.f/cp.height;
                     int app=PlayerLaunch::target.load();
                     if(y>=130&&y<=166&&((x>=24&&x<=182)||(x>=192&&x<=350))){
+                        if(!app&&PlayerLaunch::opened(x<190?2:1))return 0;
                         PlayerLaunch::select(app?(x<190?0:app):(x<190?2:1));
                         g_layoutDirty=true;g_contentDirty=true;g_forceFullPaint=true;
                         return 0;
@@ -36628,6 +36702,15 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 }
 
                 if (mediaActive && currentTab == MediaTabIndex(settings)) {
+                    const auto vp=MediaPlayerZonePoint(cp);
+                    if(vp.valid&&vp.height>130&&!g_tabAnimating.load()&&fabsf(vp.y-MediaLayout::kControlsY)<=15){
+                        float dx=vp.x-vp.width+103;
+                        if(dx>=0&&dx<=76){
+                            int app;
+                            {std::lock_guard lock(g_stateMutex);app=PlayerLaunch::service(g_state.media.sourceAppUserModelId);}
+                            if(app){PlayerVolume::request(app,dx<26?-1:dx>50?1:0);return 0;}
+                        }
+                    }
                     // Source dock: "+N" opens the list, another slot switches to it.
                     {
                         const DockHit dock = ResolveSourceDockHit(cp);
@@ -37257,14 +37340,14 @@ DWORD WINAPI RenderThreadProc(void*) {
             std::memory_order_relaxed);
         if(int app=PlayerLaunch::target.load()){
             double age=now-PlayerLaunch::started.load();
-            if(g_idleTab.load()!=0||age>35) PlayerLaunch::select(0);
-            else if(MediaMode() && PlayerLaunch::matches(app,snapshot.media.sourceAppUserModelId) && !snapshot.media.title.empty()){
+            if(g_idleTab.load()!=0||age>55) PlayerLaunch::select(0);
+            else if(MediaMode() && snapshot.media.playing && PlayerLaunch::matches(app,snapshot.media.sourceAppUserModelId) && !snapshot.media.title.empty()){
                 if(PlayerLaunch::target.compare_exchange_strong(app,0)){
                     g_idleTab=MediaTabIndex(*frameSettings);
                     PlayerLaunch::holdUntil=now+4;
                     g_layoutDirty=true;g_contentDirty=true;
                 }
-            }else if(age>=11 && age<12)g_contentDirty=true;
+            }else if(age>=45 && age<46)g_contentDirty=true;
         }
         // Keep the selected widget anchored by ID when a transfer starts or expires.
         const bool populated = !snapshot.traffic.items.empty() || TransferDoneOf(snapshot.traffic) ||
@@ -37568,6 +37651,17 @@ DWORD WINAPI RenderThreadProc(void*) {
             ((primary.kind == IslandKind::Media && primary.width > 1.0f && primary.height > 1.0f) ||
              (secondary && secondary->kind == IslandKind::Media && secondary->width > 1.0f && secondary->height > 1.0f));
         g_audioCaptureNeeded.store(mediaWaveformVisible, std::memory_order_relaxed);
+        static double nextCheck=0;
+        int activeService=PlayerLaunch::service(snapshot.media.sourceAppUserModelId);
+        int panel=expandedDeck?(NormalizedTabIndex(*frameSettings)==0?-1:
+            (MediaMode()&&NormalizedTabIndex(*frameSettings)==MediaTabIndex(*frameSettings)?activeService:0)):0;
+        static int previousPanel=0;
+        if(panel&&(panel!=previousPanel||now>=nextCheck)){
+            if(panel<0)Assist::send(30);
+            else PlayerVolume::request(panel);
+            nextCheck=now+2;
+        }
+        previousPanel=panel;
 
         float targetWidth = primary.width;
         float targetHeight = primary.height;

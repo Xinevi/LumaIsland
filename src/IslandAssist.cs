@@ -13,7 +13,7 @@ using A=System.Windows.Automation.AutomationElement;
 using CT=System.Windows.Automation.ControlType;
 using Timer=System.Windows.Forms.Timer;
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
-[assembly:System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly:System.Reflection.AssemblyVersion("1.0.1.0")]
 sealed partial class IslandAssist:NativeWindow {
  const int Msg=0x8492;
  IntPtr host;
@@ -186,6 +186,9 @@ sealed partial class IslandAssist:NativeWindow {
     case 20:SettingsForm();break;
     case 21:OpenKde();break;
     case 22:case 23:Launch(m.WParam.ToInt32()==22?2:1,v);break;
+
+    case 29:if(v==0||playerRequest==v){PlayerTrace("session or cancellation");playerRequest=0;}break;
+    case 30:Reply(30,(Find("Spotify")!=IntPtr.Zero?2:0)|(YandexWindows().Count!=0?4:0));break;
     case 24:Note("Плеер не открыл медиасеанс. Включите трек в самом приложении.");break;
   }}catch{}
  }
@@ -296,7 +299,7 @@ sealed partial class IslandAssist:NativeWindow {
  }
  [STAThread]static void Main(string[] args){
   SetProcessDpiAwarenessContext((IntPtr)(-4));SetDefaultDllDirectories(0x800);Application.EnableVisualStyles();
-  if(args.Length==0)return;
+  if(args.Length==0)return; if(args[0]=="resume-yandex"){Environment.ExitCode=TryResumePlayer();return;}
   if(args.Length==2&&args[0]=="verify"){Environment.ExitCode=VerifyFile(args[1]);return;}
   if(args[0]=="check"){Console.SetOut(new StreamWriter(Console.OpenStandardOutput(),new System.Text.UTF8Encoding(false)){AutoFlush=true});
    Console.WriteLine("GPU "+Temp()+" C, paired "+Devices().Count);

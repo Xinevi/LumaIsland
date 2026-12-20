@@ -1,4 +1,5 @@
 using System;
+using Accessibility;
 using System.IO;
 using System.IO.MemoryMappedFiles;
 using System.Management;
@@ -71,14 +72,129 @@ sealed partial class IslandAssist {
   });
  }
  void Note(string msg){tray.ShowBalloonTip(6000,"Luma Island",msg,ToolTipIcon.Info);}
+ volatile int playerRequest;
+ static readonly bool tracePlayer=Environment.GetEnvironmentVariable("LUMA_PLAYER_TRACE")=="1";
+ static void PlayerTrace(string stage){
+  if(!tracePlayer)return;
+  try{File.AppendAllText(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"LumaIsland","playback.log"),DateTime.UtcNow.ToString("HH:mm:ss")+" "+stage+Environment.NewLine);}catch{}
+ }
+ [System.Runtime.InteropServices.DllImport("oleacc.dll")]
+ static extern int AccessibleObjectFromWindow(IntPtr h,uint id,ref Guid g,
+    [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Interface)]out IAccessible o);
+ [System.Runtime.InteropServices.DllImport("oleacc.dll")]
+ static extern int AccessibleChildren(IAccessible a,int start,int n,
+    [System.Runtime.InteropServices.Out,System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPArray,SizeParamIndex=2)]object[] children,out int got);
+
+ // Only the restored transport group, never "play" on a recommendation card.
+ static IAccessible ResumeButton(IAccessible a,int depth,bool player,ref int budget){
+  if(depth>30 || --budget<0)return null;
+  try{
+   int role=Convert.ToInt32(a.get_accRole(0));
+   if(role==43){
+    if(player){
+     var label=a.get_accName(0);
+     if((label=="Воспроизведение"||label=="Воспроизвести"||label=="Play") &&
+        (Convert.ToInt32(a.get_accState(0)) & 0x8001)==0)return a;
+    }
+    return null;
+   }
+   if(role==20||role==16){
+    var title=a.get_accName(0);
+    player=player||title=="Плеер"||title=="Player";
+   }
+   int count=Math.Min(a.accChildCount,160),got;
+   if(count<=0)return null;
+   var nodes=new object[count];
+   if(AccessibleChildren(a,0,count,nodes,out got)<0)return null;
+   for(int i=got-1;i>=0&&budget>0;--i){
+    var child=nodes[i] as IAccessible;
+    if(child==null)continue;
+    var result=ResumeButton(child,depth+1,player,ref budget);
+    if(result!=null)return result;
+   }
+  }catch{}
+  return null;
+ }
+ // Electron may report an untitled popup as MainWindowHandle instead of its player.
+ [System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+ static extern int GetWindowTextLength(IntPtr hwnd);
+ static List<IntPtr> YandexWindows(){
+  var ids=new HashSet<uint>();
+  foreach(var proc in Process.GetProcessesByName("Яндекс Музыка"))using(proc){ids.Add((uint)proc.Id);}
+  var windows=new List<IntPtr>();
+  if(ids.Count!=0)EnumWindows(delegate(IntPtr h,IntPtr unused){
+   uint owner;GetWindowThreadProcessId(h,out owner);
+   if(ids.Contains(owner)&&IsWindowVisible(h)&&GetWindowTextLength(h)>0)windows.Add(h);
+   return true;
+  },IntPtr.Zero);
+  return windows;
+ }
+ [System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+ static extern IntPtr FindWindowEx(IntPtr parent,IntPtr previous,string type,string title);
+ static IAccessible TransportPlay(IntPtr h){
+  var iid=typeof(IAccessible).GUID;
+  IAccessible root;
+  if(h==IntPtr.Zero || AccessibleObjectFromWindow(h,0xfffffffc,ref iid,out root)!=0 || root==null)return null;
+  int budget=1600;
+  return ResumeButton(root,0,false,ref budget);
+ }
+ // Electron may replace its accessibility tree during startup. Keep each query
+ // in a short-lived process so a stalled COM call cannot block the tray.
+ static int TryResumePlayer(){
+  var timer=Stopwatch.StartNew();
+  try{
+   foreach(var h in YandexWindows()){
+    if(IsIconic(h))ShowWindowAsync(h,9);
+    var renderer=FindWindowEx(h,IntPtr.Zero,"Chrome_RenderWidgetHostHWND",null);
+    var play=TransportPlay(renderer)??TransportPlay(h);
+    if(play==null)continue;
+    var label=play.get_accName(0);
+    if(label!="Воспроизведение"&&label!="Воспроизвести"&&label!="Play")continue;
+    if(timer.ElapsedMilliseconds>4000)return 2;
+    play.accDoDefaultAction(0);
+    return 0;
+   }
+  }catch(Exception ex){PlayerTrace(ex.GetType().Name);}
+  return 1;
+ }
+ void ResumeYandex(int request){
+  if(request<=0||playerRequest!=request)return;
+  ThreadPool.QueueUserWorkItem(delegate{
+   var timer=Stopwatch.StartNew();
+   int attempts=0;PlayerTrace("started");
+   try{
+    for(int i=0;i<15 && attempts<3;i++){
+     Thread.Sleep(i==0?6000:2100);
+     if(closing||request!=playerRequest||timer.ElapsedMilliseconds>=40500)return;
+     PlayerTrace("checking");var windows=YandexWindows();
+     if(windows.Count==0){PlayerTrace("loading");continue;}
+     if(i==0 && IsIconic(windows[0])){
+      ShowWindowAsync(windows[0],9);Thread.Sleep(500);
+     }
+     PlayerTrace("probe");using(var check=Process.Start(new ProcessStartInfo(typeof(IslandAssist).Assembly.Location,"resume-yandex"){UseShellExecute=false,CreateNoWindow=true})){
+      long deadline=Math.Min(42500,timer.ElapsedMilliseconds+5000);
+      while(!check.WaitForExit(100)){
+       if(closing||request!=playerRequest||timer.ElapsedMilliseconds>=deadline){
+        if(!check.HasExited)check.Kill();
+        PlayerTrace("cancelled");break;
+       }
+      }
+      if(check.HasExited)PlayerTrace("result "+check.ExitCode);if(check.HasExited && check.ExitCode==0){attempts++;PlayerTrace("play");Thread.Sleep(2000);}
+     }
+    }
+   }catch(Exception ex){PlayerTrace(ex.GetType().Name);}
+  });
+ }
+
  void Launch(int app,int request){
+  playerRequest=request;
   try{
    var local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
    var roaming=Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
    string exe=app==1?Path.Combine(roaming,@"Spotify\Spotify.exe"):Path.Combine(local,@"Programs\YandexMusic\Яндекс Музыка.exe");
-   var h=Find(app==1?"Spotify":"Яндекс Музыка");
+   var h=app==1?Find("Spotify"):YandexWindows().FirstOrDefault();
    if(h!=IntPtr.Zero)Front(h);
-   else if(File.Exists(exe))Process.Start(exe);
+   else if(File.Exists(exe))Process.Start(exe,app==2?"--force-renderer-accessibility":"");
    else{
     string id=app==1?"SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify":"ru.yandex.desktop.music";
     dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
@@ -86,6 +202,7 @@ sealed partial class IslandAssist {
     if(folder==null||folder.ParseName(id)==null){Note("Приложение не найдено. Установите его и запустите первый трек.");return;}
     Process.Start("explorer.exe",@"shell:AppsFolder\"+id);
    }
+   if(app==2)ResumeYandex(request);
    Reply(24,(request<<2)|app);
   }catch{Note("Не удалось запустить плеер. Откройте его вручную.");}
  }

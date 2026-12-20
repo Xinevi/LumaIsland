@@ -29,7 +29,7 @@ $core='Microsoft.Web.WebView2.Core.dll'
 $wf='Microsoft.Web.WebView2.WinForms.dll'
 Copy-Item "$Sdk\lib\net462\$core","$Sdk\lib\net462\$wf","$Sdk\runtimes\win-x64\native\WebView2Loader.dll","$Sdk\NOTICE.txt","$Sdk\LICENSE.txt","LICENSE" $stage
 $flags=@('/nologo','/win32icon:out\island.ico','/codepage:65001','/optimize+','/platform:x64','/target:winexe','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll')
-& "$n\csc.exe" @flags /out:"$stage\IslandAssist.exe" /r:"$n\WPF\UIAutomationClient.dll" /r:"$n\WPF\UIAutomationTypes.dll" /r:"$n\WPF\WindowsBase.dll" /r:System.Management.dll /r:Microsoft.CSharp.dll /resource:assets\release.pub,release.pub src\IslandAssist.cs src\Desktop.cs src\Tray.cs src\Labels.cs src\Update.cs
+& "$n\csc.exe" @flags /out:"$stage\IslandAssist.exe" /r:"$n\WPF\UIAutomationClient.dll" /r:"$n\WPF\UIAutomationTypes.dll" /r:"$n\WPF\WindowsBase.dll" /r:Accessibility.dll /r:System.Management.dll /r:Microsoft.CSharp.dll /resource:assets\release.pub,release.pub src\IslandAssist.cs src\Desktop.cs src\Tray.cs src\Labels.cs src\Update.cs
 Assert-Build
 & "$n\csc.exe" @flags /out:"$stage\IslandMeter.exe" /r:"$stage\$core" /r:"$stage\$wf" src\Meter.cs
 Assert-Build
