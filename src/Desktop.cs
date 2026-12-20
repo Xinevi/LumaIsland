@@ -34,7 +34,7 @@ sealed partial class IslandAssist {
      if(view.ReadUInt32(off+1320)!=0x80)continue;
      var name=new byte[260];view.ReadArray(off,name,0,name.Length);
      string channel=System.Text.Encoding.ASCII.GetString(name).Split('\0')[0];
-     if(channel!="CPU temperature"&&channel!="CPU package temperature")continue;
+     if(!channel.Equals("CPU temperature",StringComparison.OrdinalIgnoreCase)&&!channel.Equals("CPU package temperature",StringComparison.OrdinalIgnoreCase)&&!channel.Equals("CPU Package",StringComparison.OrdinalIgnoreCase))continue;
      var unit=new byte[8];view.ReadArray(off+260,unit,0,unit.Length);
      string symbol=System.Text.Encoding.ASCII.GetString(unit).Split('\0')[0];
      float temp=view.ReadSingle(off+1300);
@@ -47,19 +47,59 @@ sealed partial class IslandAssist {
   }catch(IOException){}catch(UnauthorizedAccessException){}catch(ArgumentException){}catch(System.Security.SecurityException){}
   return -1;
  }
+ // Core Temp SDK, common prefix of CoreTempSharedData and CoreTempSharedDataEx.
+ static int ReadCoreTemps(MemoryMappedViewAccessor v){
+  if(v.Capacity<2686)return -1;
+  long cores=v.ReadUInt32(1536),cpus=v.ReadUInt32(1540);
+  int fahrenheit=v.ReadByte(2684),delta=v.ReadByte(2685);
+  if(cores<1||cores>256||cpus<1||cpus>128||cores*cpus>256||fahrenheit>1||delta>1)return -1;
+  double hottest=-1;
+  for(long i=0;i<cores*cpus;i++){
+   double value=v.ReadSingle(1544+4*i);
+   if(fahrenheit!=0)value=(value-(delta==0?32:0))*5/9;
+   if(delta!=0){
+    long max=v.ReadUInt32(1024+4*(i/cores));
+    if(max<50||max>130||value<0)continue;
+    value=max-value;
+   }
+   if(value>0&&value<=130)hottest=Math.Max(hottest,value);
+  }
+  return (int)Math.Round(hottest);
+ }
+ static int CoreTempCpu(){
+  foreach(string key in new[]{"CoreTempMappingObjectEx","CoreTempMappingObject"}){
+   try{
+    using(var m=MemoryMappedFile.OpenExisting(key,MemoryMappedFileRights.Read))
+    using(var v=m.CreateViewAccessor(0,0,MemoryMappedFileAccess.Read)){
+     int result=ReadCoreTemps(v);if(result>0)return result;
+    }
+   }catch(IOException){}catch(UnauthorizedAccessException){}catch(ArgumentException){}catch(System.Security.SecurityException){}
+  }
+  return -1;
+ }
+ static int CpuChannel(string id,string name){
+  if(!id.ToLowerInvariant().Contains("cpu"))return 0;
+  string n=name.Trim().ToLowerInvariant();
+  if(n=="cpu package"||n=="cpu die (average)"||n=="tdie"||n.Contains("tctl/tdie"))return 3;
+  if(n=="core max"||n=="cpu core max"||n=="cpu cores"||n=="cpu core"||n=="core (tdie)")return 2;
+  return System.Text.RegularExpressions.Regex.IsMatch(n,@"^(?:cpu )?(?:[pe]-)?core\s*#?\d+(?:\s*\(.*\))?$")?1:0;
+ }
  static int CpuTemp(){
   int direct=AfterburnerCpu();if(direct>=0)return direct;
+  direct=CoreTempCpu();if(direct>0)return direct;
   foreach(var ns in new[]{@"root\LibreHardwareMonitor",@"root\OpenHardwareMonitor"}){
    try{
+    int rank=0;double hottest=-1;
     using(var q=new ManagementObjectSearcher(ns,"SELECT Identifier,Name,Value FROM Sensor WHERE SensorType='Temperature'"))
     using(var items=q.Get()){
      foreach(ManagementObject row in items)using(row){
-      string id=(row["Identifier"]+"").ToLowerInvariant(),name=(row["Name"]+"").ToLowerInvariant();
-      if(!id.Contains("cpu")||!new[]{"cpu package","cpu core","cpu (tctl/tdie)","core (tctl/tdie)","cpu die (average)","cpu cores"}.Contains(name))continue;
-      if(row["Value"]==null)continue;
-      double x=Convert.ToDouble(row["Value"]);if(x>0&&x<=130)return (int)Math.Round(x);
+      int score=CpuChannel(row["Identifier"]+"",row["Name"]+"");
+      if(score==0||score<rank||row["Value"]==null)continue;
+      double x=Convert.ToDouble(row["Value"]);
+      if(x>0&&x<=130){hottest=score>rank?x:Math.Max(hottest,x);rank=score;}
      }
     }
+    if(rank>0)return (int)Math.Round(hottest);
    }catch{}
   }
   return -1;

@@ -11,10 +11,10 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 [assembly:AssemblyTitle("Luma Island Setup")]
-[assembly:AssemblyVersion("1.0.4.0")]
+[assembly:AssemblyVersion("1.0.5.0")]
 
 static class Setup {
- const string VersionText="1.0.4";
+ const string VersionText="1.0.5";
 #if SANDBOX
  const string Name="LumaIsland.SetupTest";
  static readonly bool Sandbox=true;
@@ -155,7 +155,7 @@ static class Setup {
  static bool Prompt(ref bool boot){
   using(var f=new Form{Icon=Icon.ExtractAssociatedIcon(here),Text="Установка Luma Island",StartPosition=FormStartPosition.CenterScreen,ClientSize=new Size(532,425),AutoScaleMode=AutoScaleMode.Dpi,
      FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,BackColor=Color.FromArgb(23,26,36),ForeColor=Color.White,Font=new Font("Segoe UI",10)}){
-   f.Controls.Add(new Label{Text="Luma Island   1.0.4",Bounds=new Rectangle(26,18,490,54),Font=new Font("Segoe UI Semibold",23)});
+   f.Controls.Add(new Label{Text="Luma Island   1.0.5",Bounds=new Rectangle(26,18,490,54),Font=new Font("Segoe UI Semibold",23)});
    f.Controls.Add(new Label{Bounds=new Rectangle(30,85,470,206),Text="Для текущего пользователя Windows x64. Параметры сохраняются при обновлении. Настройки на последней странице островка.\r\n\r\nПрограмма проверяет подписанные обновления на GitHub. Для погоды по умолчанию используется IP. Можно задать город в параметрах.\r\n\r\nДля замера скорости нужен WebView2. Телефоны, плееры и Wave Link подключаются отдельно. Маршрутизация звука останется прежней."});
    var startup=new CheckBox{Text="Запускать с Windows",Checked=boot,Bounds=new Rectangle(30,297,355,32)};
    var ok=new Button{Text=Current()==null?"Установить":"Обновить",Bounds=new Rectangle(300,359,202,42),DialogResult=DialogResult.OK,BackColor=Color.FromArgb(173,219,255),ForeColor=Color.Black,FlatStyle=FlatStyle.Flat};

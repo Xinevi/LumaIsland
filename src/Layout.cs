@@ -55,9 +55,9 @@ sealed partial class IslandAssist {
  // encounter instead of moving twice while the user is aiming at the island.
  int Suggest(Rectangle area,Rectangle original,List<Rectangle> boxes,int local,int epoch,IntPtr window){
   if(!smartLayout||local==0||closing)return local;
-  // The cloud API understands the seven original slots. If none fits, use
+  // The cloud API understands the seven original slots. With fewer than two safe choices use
   // the additional local positions without spending the shared quota.
-  if(!Enumerable.Range(0,7).Any(i=>SafeChoice(i,area,original,boxes)))return local;
+  if(Enumerable.Range(0,7).Where(i=>SafeChoice(i,area,original,boxes)).Take(2).Count()<2)return local;
   var body=LayoutBody(area,original,boxes);if(body==null)return local;
   lock(layoutCache){
    int n;
@@ -75,7 +75,7 @@ sealed partial class IslandAssist {
     return local;
    }
    jobState=1;
-   nextLayoutQuery=DateTime.UtcNow.AddSeconds(45);
+   nextLayoutQuery=DateTime.UtcNow.AddSeconds(65);
   }
   ThreadPool.QueueUserWorkItem(delegate{
    try{

@@ -9018,6 +9018,7 @@ std::atomic<unsigned> g_dockOverrideRev{0};        // bumped on every dock pick 
 std::atomic<int> g_switchDir{1};
 std::atomic<unsigned> g_switchSeq{0};
 std::atomic<double> g_userSourceSwitchAt{-100.0};  // NowSeconds() of the last user switch
+std::atomic<ULONGLONG> g_fastMediaUntil{0};
 HANDLE g_mediaRefreshEvent = nullptr;              // wakes MediaThreadProc
 std::atomic<int> g_hoveredSourceSlot{-1};
 std::atomic<int> g_pressedSourceSlot{-1};
@@ -9409,9 +9410,11 @@ namespace WidgetPrefs {
     switch(id){case 2:case 12:return s.weather;case 7:return s.weather&&s.airQuality;case 3:return s.hardwareMonitorModule;
     case 4:return s.fileTrayModule;case 6:return s.bluetoothTab;case 8:return s.transfers;case 9:return s.clipboardTab;default:return true;}
  }
-std::atomic<int> home{0};
+std::atomic<int> home{0},lastCard{-1};
+std::atomic<bool> remember{false};
  void load(){
     home=Wh_GetIntValue(L"HomeCard",0);
+    remember=Wh_GetIntValue(L"RememberWidget",0)!=0;
     Layout v;wchar_t data[128]{};Wh_GetStringValue(L"WidgetOrderV1",data,128);
     std::vector<int> items;
     for(wchar_t c:std::wstring(data)){
@@ -9425,6 +9428,7 @@ std::atomic<int> home{0};
  void menu(HMENU root,const Settings& s){
     auto cfg=read();auto main=CreatePopupMenu();if(!main)return;
     AppendMenuW(main,MF_STRING|(home==0?MF_CHECKED:0),31100,L"Открывать часы первыми");
+    AppendMenuW(main,MF_STRING|(remember?MF_CHECKED:0),31120,L"Запоминать последний виджет");
     AppendMenuW(main,MF_SEPARATOR,0,nullptr);
     int pos=0;
     for(int id:cfg->items){
@@ -9466,6 +9470,13 @@ TabOrder OrderFor(const Settings& s,bool media){
  return a;
 }
 int HomeIndex(const Settings& s){int id=WidgetPrefs::home.load();return id?std::max(0,OrderFor(s,false).index(id<=3?id-1:id)):0;}
+int RestoreIndex(const Settings& s,bool media,int fallback){
+    int id=WidgetPrefs::lastCard.load();
+    if(!WidgetPrefs::remember || id<0 || (!media && id==0))return fallback;
+    if(!media)id=id==15?3:id<=3?id-1:id;
+    int i=OrderFor(s,media).index(id);
+    return i<0?fallback:i;
+}
 bool MediaMode(){return g_lyricsTabAvailable.load(std::memory_order_relaxed);}
 int ActiveTabCount(const Settings& s){return OrderFor(s,MediaMode()).count;}
 int NormalizedTabIndex(const Settings& s){
@@ -9766,6 +9777,13 @@ void StepIdleTab(int direction) {
     const int next = NormalizedTabIndex(settings) + direction;
     if (next < 0 || next >= count) {
         return;
+    }
+    if(WidgetPrefs::remember){
+        bool media=MediaMode();
+        auto order=OrderFor(settings,media);
+        if(next>=order.count)return;
+        int id=order.ids[next];
+        WidgetPrefs::lastCard=media?id:id==3?15:id<3?id+1:id;
     }
     g_idleTab = next;
     g_layoutDirty = true;
@@ -13824,6 +13842,13 @@ DWORD WINAPI MediaThreadProc(void*) {
     using PlaybackStatus = winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus;
 
     Manager manager{nullptr};
+    using Session=winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSession;
+    Session watched{nullptr};
+    winrt::event_token changed{};
+    auto detachMedia=[&]{
+        if(watched){try{watched.MediaPropertiesChanged(changed);}catch(...){}
+            watched=nullptr;}
+    };
     bool loggedUnavailable = false;
     int64_t pendingSeekBaseline = -1;  // guards against bogus "went backwards" readings
     MediaSourceTracker sourceTracker;
@@ -13848,6 +13873,15 @@ DWORD WINAPI MediaThreadProc(void*) {
                     ? ChooseMediaSourceAumid(sourceTracker, GetPreferredMediaSource())
                     : GetPreferredMediaSource();
                 auto session = SelectActiveMediaSession(manager, chosenAumid);
+                if(session!=watched){
+                    detachMedia();
+                    if(session)try{
+                        changed=session.MediaPropertiesChanged([](auto const&,auto const&){
+                            if(g_mediaRefreshEvent)SetEvent(g_mediaRefreshEvent);
+                        });
+                        watched=session;
+                    }catch(...){} // polling remains available
+                }
                 if (session) {
                     auto properties = session.TryGetMediaPropertiesAsync().get();
                     auto playback = session.GetPlaybackInfo();
@@ -14109,7 +14143,7 @@ DWORD WINAPI MediaThreadProc(void*) {
             if (isDifferentTrack) {
                 next.titleChangedAt = NowSeconds();
                 trackJustChanged = true;
-                if (!g_pinnedExpanded.load() && !g_tabAnimating.load() && !PlayerLaunch::target.load()) g_idleTab = 1;
+                if (!g_pinnedExpanded.load() && !g_tabAnimating.load() && !PlayerLaunch::target.load() && (!WidgetPrefs::remember || WidgetPrefs::lastCard<0)) g_idleTab = 1;
             }
 
             if (!next.sourceIcon &&
@@ -14126,6 +14160,8 @@ DWORD WINAPI MediaThreadProc(void*) {
         }
 
         if (trackJustChanged) {
+            g_fastMediaUntil=0;
+            g_contentDirty=true;
             g_layoutDirty = true;
             if (CurrentSettings()->mediaAutoExpand) {
                 TriggerNudge();
@@ -14133,8 +14169,10 @@ DWORD WINAPI MediaThreadProc(void*) {
         }
 
         HANDLE mediaWaits[2] = {g_stopEvent, g_mediaRefreshEvent};
-        WaitForMultipleObjects(g_mediaRefreshEvent ? 2 : 1, mediaWaits, FALSE, 1500);
+        WaitForMultipleObjects(g_mediaRefreshEvent ? 2 : 1, mediaWaits, FALSE, GetTickCount64()<g_fastMediaUntil.load()?120:1500);
     }
+    detachMedia();
+    manager=nullptr;
 
     winrt::uninit_apartment();
     return 0;
@@ -15617,7 +15655,7 @@ namespace Panel {
         if(ai)v->rows.push_back({GetTickCount64()<confirmOff?L"Подтвердить отключение ИИ":L"Отключить Gemini…",-6,0});
         v->rows.push_back({L"Вернуть Unbounded и Liquid Glass",-5,0});
         v->rows.push_back({L"Телефоны · KDE Connect",-3,0});
-        v->rows.push_back({status==1?L"Проверяем обновления…":status==2?L"Версия актуальна · 1.0.4":status==3?L"Ошибка обновления · повторить":L"Проверить обновления",-4,status==1?4:0});
+        v->rows.push_back({status==1?L"Проверяем обновления…":status==2?L"Версия актуальна · 1.0.5":status==3?L"Ошибка обновления · повторить":L"Проверить обновления",-4,status==1?4:0});
     }
     v->pages=std::max(1,int(v->rows.size()+3)/4);
     v->page=page=std::clamp(page,0,v->pages-1);
@@ -18385,11 +18423,16 @@ static void InitGpuQuery() {
     }
 }
 
+static std::atomic<bool> wantHardware{false};
+static std::atomic<ULONGLONG> hardwareRetry{0};
+static void hardwareFailed(){
+    hardwareRetry=GetTickCount64()+120000;
+    wantHardware=false;
+}
 static int GetGpuUsage() {
     InitGpuQuery();
-    if (!g_gpuQuery || !g_gpuCounter) return 0;
-
-    PdhCollectQueryData(g_gpuQuery);
+    if (!g_gpuQuery || !g_gpuCounter || PdhCollectQueryData(g_gpuQuery)!=ERROR_SUCCESS) return -1;
+    bool valid=false;
 
     DWORD bufferSize = 0;
     DWORD itemCount = 0;
@@ -18403,13 +18446,16 @@ static int GetGpuUsage() {
             double total = 0;
             for (DWORD i = 0; i < itemCount; i++) {
                 if (items[i].szName && wcsstr(items[i].szName, L"engtype_3D")) {
-                    total += items[i].FmtValue.doubleValue;
+                    const auto& v=items[i].FmtValue;
+                    if(v.CStatus>1 || !std::isfinite(v.doubleValue))continue;
+                    valid=true;
+                    total += v.doubleValue;
                 }
             }
-            return ClampInt(static_cast<int>(total), 0, 100);
+            return valid?ClampInt(static_cast<int>(total), 0, 100):-1;
         }
     }
-    return 0;
+    return -1;
 }
 
 static PDH_HQUERY g_netQuery = NULL;
@@ -18801,8 +18847,19 @@ void UpdateSystemSnapshot(bool includeGpuStats, bool includeNetStats) {
     // using the GPU), so only sample them when something on screen is
     // actually displaying them. Otherwise just carry the last sampled
     // value forward (already done via `next = g_state.system` above).
-    if (includeGpuStats) {
-        next.gpuPercent = GetGpuUsage();
+    static ULONGLONG nextGpu=0;
+    static int quiet=0;
+    const auto tickGpu=GetTickCount64();
+    if (includeGpuStats || tickGpu>=nextGpu) {
+        nextGpu=tickGpu+3000;
+        const int load=next.gpuPercent=GetGpuUsage();
+        if(load<0 || load>=78){
+            quiet=0;
+            if(wantHardware.exchange(false))hardwareRetry=tickGpu+15000;
+        }else if(load<50 && tickGpu>=hardwareRetry.load()){
+            if(quiet<2)++quiet;
+            if(quiet>=2)wantHardware=true;
+        }else quiet=0;
     }
     if (includeNetStats) {
         GetNetworkUsage(next.netUpMbps, next.netDownMbps);
@@ -22093,10 +22150,14 @@ void SendMediaTransportCommand(int cmd) {
                 }
             }
         } catch (...) {
-            sessionAttempted = false;
+            // Never send a second skip if the first request may have reached the player.
         }
-
+        auto refresh=[]{
+            g_fastMediaUntil=GetTickCount64()+900;
+            if(g_mediaRefreshEvent)SetEvent(g_mediaRefreshEvent);
+        };
         if (sessionAttempted) {
+            refresh();
             if (!reportedSuccess) {
                 // Not escalated to a media key on purpose (see above). Logged so
                 // a player that genuinely refuses transport control is
@@ -22117,6 +22178,7 @@ void SendMediaTransportCommand(int cmd) {
         if (vk != 0) {
             keybd_event(vk, 0, KEYEVENTF_EXTENDEDKEY, 0);
             keybd_event(vk, 0, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, 0);
+            refresh();
         }
     }).detach();
 }
@@ -22653,7 +22715,13 @@ void DispatchTrayCommand(HWND hwnd, LPARAM value) {
     g_layoutDirty=true;
 
     if(cmd>=31010&&cmd<=31016){Assist::send(2,int(cmd-31010));return;}
-    if(cmd>=31100&&cmd<=31114){WidgetPrefs::home=cmd-31100;Wh_SetIntValue(L"HomeCard",cmd-31100);g_forceFullPaint=true;return;}
+    if(cmd==31120){
+        WidgetPrefs::remember=!WidgetPrefs::remember.load();
+        WidgetPrefs::lastCard=-1;
+        Wh_SetIntValue(L"RememberWidget",WidgetPrefs::remember?1:0);
+        g_forceFullPaint=true;return;
+    }
+    if(cmd>=31100&&cmd<=31114){WidgetPrefs::lastCard=-1;WidgetPrefs::home=cmd-31100;Wh_SetIntValue(L"HomeCard",cmd-31100);g_forceFullPaint=true;return;}
     if(WidgetPrefs::apply(cmd))return;
     // Theme ids are a contiguous range rather than individual cases, so adding a
     // palette to kThemePalettes needs no change here.
@@ -23332,7 +23400,8 @@ public:
     bool UpkeepDue(double now)const{return upkeepPending_ && now-lastUpkeepAt_>0.25;}
 private:
    public:
-    bool NeedsRebuild() const { return recreateTarget_; }
+    bool hardware_=false;
+    bool NeedsRebuild() const { return recreateTarget_ || hardware_!=wantHardware.load(); }
     bool Initialize(HWND hwnd) {
         hwnd_ = hwnd;
 
@@ -23349,13 +23418,21 @@ private:
             return false;
         }
 
+        hardware_=wantHardware.load();
         D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
-            D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            hardware_?D2D1_RENDER_TARGET_TYPE_HARDWARE:D2D1_RENDER_TARGET_TYPE_SOFTWARE,
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
             0.0f, 0.0f,
             D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE);
 
         hr = d2dFactory_->CreateDCRenderTarget(&props, &target_);
+        if(FAILED(hr)&&hardware_){
+            hardwareFailed();
+            hardware_=false;
+            props.type=D2D1_RENDER_TARGET_TYPE_SOFTWARE;
+            hr=d2dFactory_->CreateDCRenderTarget(&props,&target_);
+        }
+        if(SUCCEEDED(hr))SetPropW(hwnd,L"IslandBackend",(HANDLE)(uintptr_t)(hardware_?2:1));
         if (FAILED(hr)) {
             return false;
         }
@@ -23475,7 +23552,8 @@ private:
         RECT rc = dirty;
         HRESULT hr = target_->BindDC(memDc_, &rc);
         if (FAILED(hr)) {
-            if (hr == D2DERR_RECREATE_TARGET) {
+            if(hardware_)hardwareFailed();
+            if (hardware_ || hr == D2DERR_RECREATE_TARGET) {
                 recreateTarget_ = true;
                 g_layoutDirty = true;
             }
@@ -23553,7 +23631,8 @@ private:
         target_->PopAxisAlignedClip();
         hr = target_->EndDraw();
         if (FAILED(hr)) {
-            if (hr == D2DERR_RECREATE_TARGET) {
+            if(hardware_)hardwareFailed();
+            if (hardware_ || hr == D2DERR_RECREATE_TARGET) {
                 recreateTarget_ = true;
                 g_layoutDirty = true;
             }
@@ -27754,7 +27833,7 @@ private:
                 }
             }
           }else{
-          title(L"Настройки",L"Luma Island  ·  1.0.4");
+          title(L"Настройки",L"Luma Island  ·  1.0.5");
           const wchar_t* labels[]={L"Управление  ›",L"Все параметры  ›",autoMeter?L"Замер · 10 мин":L"Замер · вручную",L"Звук · Skydive",L"Виджеты",L"KDE Connect"};
           for(int i=0;i<6;i++){
               float x=i%2?191:22,y=40+(i/2)*43.f;
@@ -28454,7 +28533,7 @@ private:
         }
 
         if (expandedAlpha <= 0.01f && !g_trayDragOver.load(std::memory_order_relaxed)) {
-            if(!PlayerLaunch::target.load()) g_idleTab = transferPillShown_ ? std::max(0, TransfersTabIndexIn(settings, false)) : HomeIndex(settings);
+            if(!PlayerLaunch::target.load()) g_idleTab = transferPillShown_ ? std::max(0, TransfersTabIndexIn(settings, false)) : RestoreIndex(settings,false,HomeIndex(settings));
             ResetTabTransition();
         }
 
@@ -29096,7 +29175,7 @@ private:
         if (collapsedAlpha > 0.01f && mask && layer && !g_trayDragOver.load(std::memory_order_relaxed)) {
             // A transfer ring beside the visualiser: expanding opens on Transfers, like the idle island does.
             const bool transferRing = TransfersTabIndexIn(settings,true)>=0 && settings.transfersInPill && !state.traffic.items.empty();
-            if(!PlayerLaunch::target.load()) g_idleTab = transferRing && !state.media.playing ? std::max(0, TransfersTabIndexIn(settings, true)) : MediaTabIndex(settings);
+            if(!PlayerLaunch::target.load()) g_idleTab = transferRing && !state.media.playing ? std::max(0, TransfersTabIndexIn(settings, true)) : RestoreIndex(settings,true,MediaTabIndex(settings));
             ResetTabTransition();
             target_->PushLayer(D2D1::LayerParameters(rect, mask.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), collapsedAlpha, nullptr, D2D1_LAYER_OPTIONS_NONE), layer);;
 
@@ -30479,7 +30558,7 @@ private:
         }
 
         // Depth-swap: start on a new click, then advance with wall-clock time.
-        constexpr double kSkipDuration = 0.46;
+        constexpr double kSkipDuration = 0.26;
         const unsigned trig[2] = {g_skipTriggerPrev.load(), g_skipTriggerNext.load()};
         for (int i = 0; i < 2; ++i) {
             if (trig[i] != skipSeenTrigger_[i]) {
