@@ -111,7 +111,7 @@
   "Modules.FileTrayPersist": 0,
   "Modules.ClipboardTab": 0,
   "Modules.MediaExpandBlocklist": "",
-  "Modules.SongRecognition": 0,
+  "Modules.SongRecognition": 1,
   "Modules.SongRecognitionSource": "system",
   "Modules.SongRecognitionSeconds": "8",
   "Modules.SongIdClickAction": "shazam",

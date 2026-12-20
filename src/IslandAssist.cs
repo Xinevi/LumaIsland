@@ -13,7 +13,7 @@ using A=System.Windows.Automation.AutomationElement;
 using CT=System.Windows.Automation.ControlType;
 using Timer=System.Windows.Forms.Timer;
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
-[assembly:System.Reflection.AssemblyVersion("1.0.3.0")]
+[assembly:System.Reflection.AssemblyVersion("1.0.4.0")]
 sealed partial class IslandAssist:NativeWindow {
  const int Msg=0x8492;
  IntPtr host;
@@ -121,6 +121,7 @@ sealed partial class IslandAssist:NativeWindow {
   var z=boxes as Obstacles;
   int best=0,bestRank=int.MaxValue;double min=double.MaxValue;
   for(int i=-1;i<12;i++){
+   if(i==7||i==10)continue; // no automatic placement over the middle of a document
    Rectangle q=Slot(area,original,i+1);
    if(!area.Contains(q))continue;
    int rank=z==null?0:(z.chrome.Any(r=>r.IntersectsWith(q))?4:0)
@@ -157,7 +158,7 @@ sealed partial class IslandAssist:NativeWindow {
   using(req.Activate()){
    Condition filter=new OrCondition(Is(CT.Edit),Is(CT.Button),Is(CT.ComboBox),Is(CT.SplitButton),
      Is(CT.CheckBox),Is(CT.RadioButton),Is(CT.TabItem),Is(CT.MenuItem),Is(CT.Hyperlink),Is(CT.Slider),
-     Is(CT.ProgressBar),Is(CT.Spinner),Is(CT.StatusBar),Is(CT.Text),new PropertyCondition(A.HasKeyboardFocusProperty,true));
+     Is(CT.ProgressBar),Is(CT.Spinner),Is(CT.StatusBar),Is(CT.Text));
    if(discord)filter=new OrCondition(filter,Is(CT.Group),Is(CT.Image),Is(CT.Pane),Is(CT.Custom));
    foreach(A c in All(root,filter)){
     var b=c.Cached.BoundingRectangle;if(b.IsEmpty||c.Cached.IsOffscreen||b.Width<3||b.Height<3)continue;
@@ -177,7 +178,7 @@ sealed partial class IslandAssist:NativeWindow {
  }
  const string Pref=@"HKEY_CURRENT_USER\Software\LumaIsland\Positions";
  void Reply(int op,int n){PostMessage(host,Msg,(IntPtr)op,(IntPtr)n);}
- int fullW=380,fullH=184,completed;
+ int fullW=380,fullH=184,completed,compactW,compactH;
  IntPtr jobWindow,jobTarget;
  string jobKey;
  readonly Dictionary<string,int> positions=new Dictionary<string,int>();
@@ -228,7 +229,10 @@ sealed partial class IslandAssist:NativeWindow {
   if(ev==3||(ev==0x800B&&id==0)){generation++;delay.Stop();}
   if(!delay.Enabled)delay.Start();
  }
- Rectangle Origin(){return new Rectangle(anchorX-fullW/2,anchorY,fullW,fullH);}
+ Rectangle Origin(){
+  int width=compactW>0?compactW:fullW,height=compactH>0?compactH:fullH;
+  return new Rectangle(anchorX-width/2,anchorY,width,height);
+ }
  void Check(){
   delay.Stop();
   var area=Screen.FromPoint(new Point(anchorX,anchorY)).WorkingArea;
@@ -245,7 +249,7 @@ sealed partial class IslandAssist:NativeWindow {
    }
   }
   observed=h;
-  if(fg==jobWindow&&DateTime.UtcNow<earliestRescan){delay.Start();return;}
+  if(fg==jobWindow&&h==jobTarget&&DateTime.UtcNow<earliestRescan){delay.Start();return;}
   uint pid;GetWindowThreadProcessId(h,out pid);
   if(pid==0||pid==hostPid||pid==selfPid||IsIconic(h)||Overlay(h))return;
   string name;
@@ -302,7 +306,7 @@ sealed partial class IslandAssist:NativeWindow {
      blockers.video.AddRange(items.video);
      blockers.AddRange(items);blockers.controls.AddRange(items.controls);
     }
-    scanMs=(int)Math.Max(1300,Math.Min(6500,cost.ElapsedMilliseconds*12));
+    scanMs=(int)Math.Max(2200,Math.Min(8500,cost.ElapsedMilliseconds*20));
     if(cost.ElapsedMilliseconds>900){slowH=h;retry=DateTime.UtcNow.AddSeconds(20);}
     int center=TopCenter(area,original,blockers);
     if(preferred!=0&&SafeChoice(preferred,area,original,blockers))result=preferred;
@@ -316,7 +320,7 @@ sealed partial class IslandAssist:NativeWindow {
      if(epoch==generation&&fg==GetForegroundWindow())result=Suggest(area,original,blockers,result,epoch,h);
     }
    }catch{scanMs=5000;}
-   earliestRescan=DateTime.UtcNow.AddMilliseconds(Math.Max(220,Math.Min(950,cost.ElapsedMilliseconds*3)));
+   earliestRescan=DateTime.UtcNow.AddMilliseconds(Math.Max(520,Math.Min(1600,cost.ElapsedMilliseconds*6)));
    completed=epoch;
    if(epoch==generation&&GetForegroundWindow()==fg&&observed==h)PostMessage(Handle,Msg,(IntPtr)11,(IntPtr)result);
    busy=false;PostMessage(Handle,Msg,(IntPtr)12,IntPtr.Zero);
@@ -356,6 +360,9 @@ sealed partial class IslandAssist:NativeWindow {
     }else delay.Start();}break;
     case 12:if(pending!=0){pending=0;delay.Start();}break;
     case 13:fullW=Math.Max(100,(int)(ushort)v);fullH=Math.Max(44,v>>16);break;
+    case 15:
+     compactW=Math.Max(1,(int)(ushort)v);compactH=Math.Max(1,v>>16);
+     generation++;delay.Stop();delay.Start();break;
     case 31:ReportPanel();break;
     case 32:
      smartLayout=v!=0;warned=false;State(0);settledBody=null;

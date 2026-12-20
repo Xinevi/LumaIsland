@@ -12425,6 +12425,18 @@ namespace Glide {
 void SmartStage(StageLayout& s,float w,float h){
  static DWORD stamp=0;static int prevX=INT_MIN,prevY=INT_MIN,prevW=-1;static HWND lastHelper=nullptr;
  const auto cfg=CurrentSettings();const int fullW=int(380*cfg->sizeScale),fullH=int(184*cfg->sizeScale);
+ // Report the last settled compact footprint. Hovering must not turn
+ // the expanded card into a new obstruction and move it under the pointer.
+ static int cw=0,ch=0,sentW=0,sentH=0;
+ static DWORD changed=0;
+ static HWND footprintHelper=nullptr;
+ if(Assist::helper&&h>=30*cfg->sizeScale&&h<=56*cfg->sizeScale&&w>=90*cfg->sizeScale){
+   int width=int(std::ceil(w)),height=int(std::ceil(h));
+   if(abs(width-cw)>2||abs(height-ch)>2){cw=width;ch=height;changed=GetTickCount();}
+   if((footprintHelper!=Assist::helper||sentW!=cw||sentH!=ch)&&GetTickCount()-changed>=180){
+     Assist::send(15,MAKELONG(cw,ch));sentW=cw;sentH=ch;footprintHelper=Assist::helper;
+   }
+ }
  const bool bottom=IsBottomPosition(cfg->position);
  int x0=s.origin.x+int(s.pillLeft+w*.5f),y0=s.origin.y+int(s.pillTop);
  if(cfg->position==Position::TopLeft||cfg->position==Position::BottomLeft)x0+=int((fullW-w)/2);
@@ -15605,7 +15617,7 @@ namespace Panel {
         if(ai)v->rows.push_back({GetTickCount64()<confirmOff?L"Подтвердить отключение ИИ":L"Отключить Gemini…",-6,0});
         v->rows.push_back({L"Вернуть Unbounded и Liquid Glass",-5,0});
         v->rows.push_back({L"Телефоны · KDE Connect",-3,0});
-        v->rows.push_back({status==1?L"Проверяем обновления…":status==2?L"Версия актуальна · 1.0.3":status==3?L"Ошибка обновления · повторить":L"Проверить обновления",-4,status==1?4:0});
+        v->rows.push_back({status==1?L"Проверяем обновления…":status==2?L"Версия актуальна · 1.0.4":status==3?L"Ошибка обновления · повторить":L"Проверить обновления",-4,status==1?4:0});
     }
     v->pages=std::max(1,int(v->rows.size()+3)/4);
     v->page=page=std::clamp(page,0,v->pages-1);
@@ -22427,7 +22439,8 @@ static LRESULT PrepareTray(HWND hwnd, int kind) {
 
     std::wstring songAction=Loc(L"Identify song");
     if(g_actualSongVk) songAction+=L"   ·   "+HotkeyLabel(CurrentSettings()->songIdModifiers,g_actualSongVk);
-    AppendMenuW(tools,MF_STRING|(CurrentSettings()->songRecognition?0:MF_GRAYED),44,songAction.c_str());
+    if(!CurrentSettings()->songRecognition)songAction=L"Включить распознавание песен";
+    AppendMenuW(tools,MF_STRING,44,songAction.c_str());
     {
         const Settings hk = GetSettingsCopy();
         bool micMuted = false;
@@ -22819,6 +22832,13 @@ void DispatchTrayCommand(HWND hwnd, LPARAM value) {
             g_lyricsCacheClearRequested.store(true);
             break;
         case 44:
+            if(!CurrentSettings()->songRecognition){
+                DWORD enabled=1;
+                if(RegSetKeyValueW(HKEY_CURRENT_USER,cfgKey,L"Modules.SongRecognition",REG_DWORD,&enabled,sizeof(enabled))==ERROR_SUCCESS){
+                    LoadSettings();g_contentDirty=true;
+                }
+                break;
+            }
             StartSongRecognition(hwnd);
             break;
         case 42:
@@ -23410,7 +23430,9 @@ private:
 
         // Full repaint when anything about the window itself changed, plus once a
         // second as a safety net (sleep/resume, display changes).
-        const bool fullPaint = !kUseDirtyRect || !stageValid_ || sizeChanged || moved ||
+        // Changing screen coordinates does not invalidate the off-screen bitmap.
+        // Repaint the union of pill bounds and submit the retained surface on moves.
+        const bool fullPaint = !kUseDirtyRect || !stageValid_ || sizeChanged ||
                                alpha != lastAlpha_ || (now - lastFullPaint_) > 1.0 ||
                                forceFull || structureChanged || sizeSettled || fullscreenResize;
 
@@ -23556,7 +23578,7 @@ private:
         info.pptSrc = &src;
         info.pblend = &blend;
         info.dwFlags = ULW_ALPHA;
-        info.prcDirty = fullPaint ? nullptr : &dirty;  // only this rect is re-composited
+        info.prcDirty = (fullPaint || moved) ? nullptr : &dirty;
 
         const bool presented = UpdateLayeredWindowIndirect(hwnd_, &info) != FALSE;
         if (presented) {
@@ -25312,7 +25334,8 @@ private:
         skyUi_.rt = target_.Get();
         skyUi_.factory = d2dFactory_.Get();
         skyUi_.dw = dwriteFactory_.Get();
-        skyUi_.family = settings.fontFamily.empty() ? std::wstring(L"Segoe UI Variable Display") : settings.fontFamily;
+        if(settings.fontFamily.empty())skyUi_.family=L"Segoe UI Variable Display";
+        else if(skyUi_.family!=settings.fontFamily)skyUi_.family=settings.fontFamily;
         skyUi_.scale = scale;
         skyUi_.opacity = settingsOpacity_;
         skyUi_.painter = &SkyPainter();
@@ -27731,7 +27754,7 @@ private:
                 }
             }
           }else{
-          title(L"Настройки",L"Luma Island  ·  1.0.3");
+          title(L"Настройки",L"Luma Island  ·  1.0.4");
           const wchar_t* labels[]={L"Управление  ›",L"Все параметры  ›",autoMeter?L"Замер · 10 мин":L"Замер · вручную",L"Звук · Skydive",L"Виджеты",L"KDE Connect"};
           for(int i=0;i<6;i++){
               float x=i%2?191:22,y=40+(i/2)*43.f;

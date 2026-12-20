@@ -55,3 +55,21 @@ foreach($area in @([Drawing.Rectangle]::new(-1280,-55,1280,976),[Drawing.Rectang
  if($top.Invoke($null,@($area,$centerRect,$z)) -ne -1){throw 'stream overlap'}
  "center priority OK $area"
 }
+# Compact media must not inherit the full card's dimensions. A bottom editor,
+# the project selector and the next line of chat all sit outside the pill.
+$screen=[Drawing.Rectangle]::new(0,0,1440,852)
+$compact=[Drawing.Rectangle]::new(560,12,320,44)
+$panel=$t.GetMethod('WindowZones',$flags).Invoke($null,@($screen,$screen,1.0,$true,$true))
+$items=$t.GetMethod('WindowZones',$flags).Invoke($null,@([Drawing.Rectangle]::Empty,$screen,1.0,$false,$false))
+$button=[Drawing.Rectangle]::new(295,39,258,40)
+$items.controls.Add($button)
+$t.GetMethod('RevealCenter',$flags).Invoke($null,@($panel,$screen,$compact,$items))
+$panel.Add($button);$panel.Add([Drawing.Rectangle]::new(496,77,730,98))
+foreach($y in 738,608,650){
+ $panel.Add([Drawing.Rectangle]::new(496,$y,736,836-$y))
+ if($top.Invoke($null,@($screen,$compact,$panel)) -ne 0){throw 'compact player displaced by editor'}
+}
+$panel.Add($screen)
+foreach($i in 1,3,4,5,6,7,9,10,12){$panel.Add($t.GetMethod('Slot',$flags).Invoke($null,@($screen,$compact,$i)))}
+if($t.GetMethod('Choose',$flags).Invoke($null,@($screen,$compact,$panel)) -in 8,11){throw 'interior slot'}
+'Compact editor OK'

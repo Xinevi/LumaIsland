@@ -1,7 +1,7 @@
 // MIT. Per-user persistence adapter for the upstream renderer.
 #pragma once
 #define Wh_Log(...) ((void)0)
-#define WH_MOD_VERSION L"1.0.3"
+#define WH_MOD_VERSION L"1.0.4"
 static constexpr wchar_t cfgKey[]=LR"(Software\LumaIsland\Settings)";
 static constexpr wchar_t optKey[]=LR"(Software\LumaIsland\Options)";
 static std::wstring AppFile(PCWSTR name){

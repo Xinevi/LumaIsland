@@ -27,10 +27,10 @@ for(const mode of ["ok","network","bad slot","503","429"]){
   });
   const r=await run();
   assert.deepEqual(choices,["3","6"]);
-  assert.equal(models[0],"gemini-3.1-flash-lite");
+  assert.equal(models[0],"gemini-helium");
   if(mode==="429"){assert.equal(models.length,1);assert.equal(r.status,429);return;}
   if(mode==="ok")assert.equal(models.length,1);
-  else assert.equal(models[1],"gemini-helium");
+  else assert.equal(models[1],"gemini-3.1-flash-lite");
   assert.equal(r.headers.get("X-Layout-Model"),models.at(-1));
   assert.equal(await r.text(),"3");
  });
