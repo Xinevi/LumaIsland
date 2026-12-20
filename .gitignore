@@ -8,3 +8,7 @@
 *.pem
 .vs/
 
+
+.wrangler/
+.dev.vars*
+.env*

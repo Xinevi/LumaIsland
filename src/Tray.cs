@@ -163,7 +163,7 @@ sealed partial class IslandAssist {
  }
  void InitTray(){
   var menu=Popup();menu.ShowImageMargin=true;
-  tray=new NotifyIcon{Text="Luma Island 1.0.1",Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath),ContextMenuStrip=menu,Visible=true};
+  tray=new NotifyIcon{Text="Luma Island 1.0.2",Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath),ContextMenuStrip=menu,Visible=true};
   var boot=new ToolStripMenuItem("Запускать с Windows");
   boot.Click+=delegate{
    using(var key=Registry.CurrentUser.CreateSubKey(Run)){

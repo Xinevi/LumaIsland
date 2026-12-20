@@ -13,7 +13,7 @@ using A=System.Windows.Automation.AutomationElement;
 using CT=System.Windows.Automation.ControlType;
 using Timer=System.Windows.Forms.Timer;
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
-[assembly:System.Reflection.AssemblyVersion("1.0.1.0")]
+[assembly:System.Reflection.AssemblyVersion("1.0.2.0")]
 sealed partial class IslandAssist:NativeWindow {
  const int Msg=0x8492;
  IntPtr host;
@@ -150,6 +150,7 @@ sealed partial class IslandAssist:NativeWindow {
     if(cost.ElapsedMilliseconds>900){slowH=h;retry=DateTime.UtcNow.AddSeconds(20);}
     result=Choose(area,original,blockers);
     if(known&&result!=0&&!blockers.Any(b=>Slot(area,original,last).IntersectsWith(b)))result=last;
+    result=Suggest(area,original,blockers,result,epoch,h);
    }catch{}
    completed=epoch;
    if(epoch==generation&&GetForegroundWindow()==h)PostMessage(Handle,Msg,(IntPtr)11,(IntPtr)result);
@@ -182,7 +183,16 @@ sealed partial class IslandAssist:NativeWindow {
     case 11:if(completed==generation && jobWindow==GetForegroundWindow()){if(!CursorInPill()){Place(v);if(jobKey!=null)positions[jobKey]=v;}else delay.Start();}break;
     case 12:if(pending!=0){pending=0;delay.Start();}break;
     case 13:fullW=Math.Max(100,(int)(ushort)v);fullH=Math.Max(44,v>>16);break;
-    case 27:if(v!=0)Note(updateStatus+". Работает установленная версия.");break;
+    case 31:ReportPanel();break;
+    case 32:
+     smartLayout=v!=0;warned=false;
+     lock(layoutCache){layoutCache.Clear();nextLayoutQuery=DateTime.MinValue;}
+     if(smartLayout)Note("Gemini получает только схему прямоугольников через Cloudflare. Снимки и текст не передаются.");
+     else Note("Работает локальное размещение без сети.");
+     generation++;delay.Stop();delay.Start();break;
+    case 33:UpdateCheck();break;
+    case 34:if(smartLayout&&!warned){warned=true;Note("Gemini недоступен. Положение выбирается локально.");}break;
+    case 27:ReportPanel();if(v!=0)Note(updateStatus+". Работает установленная версия.");break;
     case 20:SettingsForm();break;
     case 21:OpenKde();break;
     case 22:case 23:Launch(m.WParam.ToInt32()==22?2:1,v);break;

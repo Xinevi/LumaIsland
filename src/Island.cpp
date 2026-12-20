@@ -25,7 +25,7 @@
 #include <devpropdef.h>
 #include <dbt.h>
 #include <d2d1.h>
-#include <dwrite.h>
+#include <dwrite_3.h>
 #include <wincodec.h>
 #include <shcore.h>
 #include <windowsx.h>
@@ -1641,6 +1641,29 @@ inline void DrawAqiBackdrop(Painter& p, D2D1_RECT_F r, uint32_t color, double t,
 // The weather and air quality cards, laid out the Dynamic Island way: pure black, nothing boxed, everything kept
 // clear of the island's rounded corners. Drawn from a prepared view (texts already formatted and translated by the
 // mod), so mod/test/sky_gallery.cpp renders exactly what the island shows.
+// Use a process-private collection. Never install a font globally or change another app.
+static IDWriteFontCollection* IslandFonts(IDWriteFactory* factory,PCWSTR family){
+    if(!family||_wcsicmp(family,L"Unbounded")!=0)return nullptr;
+    using Microsoft::WRL::ComPtr;
+    static auto fonts=[factory]{
+        ComPtr<IDWriteFactory5> f;
+        ComPtr<IDWriteFontFile> file;
+        ComPtr<IDWriteFontSetBuilder1> builder;
+        ComPtr<IDWriteFontSet> set;
+        ComPtr<IDWriteFontCollection1> result;
+        UINT32 index=0;BOOL found=FALSE;
+        if(factory && SUCCEEDED(factory->QueryInterface(IID_PPV_ARGS(&f))) &&
+           SUCCEEDED(factory->CreateFontFileReference(AppFile(L"Unbounded.ttf").c_str(),nullptr,&file)) &&
+           SUCCEEDED(f->CreateFontSetBuilder(&builder)) && SUCCEEDED(builder->AddFontFile(file.Get())) &&
+           SUCCEEDED(builder->CreateFontSet(&set)) &&
+           SUCCEEDED(f->CreateFontCollectionFromFontSet(set.Get(),&result)) &&
+           SUCCEEDED(result->FindFamilyName(L"Unbounded",&index,&found)) && found)return result;
+        return ComPtr<IDWriteFontCollection1>{};
+    }();
+    return fonts.Get();
+}
+
+
 namespace SkyUI {
 
 struct Ui {
@@ -1675,7 +1698,7 @@ struct Ui {
         }
         Format f;
         f.key = key;
-        if (FAILED(dw->CreateTextFormat(family.c_str(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+        if (FAILED(dw->CreateTextFormat(family.c_str(), IslandFonts(dw,family.c_str()), weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
                                         px * scale, L"", &f.f))) {
             dw->CreateTextFormat(L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, px * scale, L"", &f.f);
         }
@@ -15498,7 +15521,57 @@ std::atomic<double> watchLinkUntil{-1};
 std::atomic<bool> requestTest{false},autoMeter{false};
 HANDLE meterWake=nullptr;
 std::atomic<int> hoverAction{-1};
+}
+namespace Panel {
+ struct Entry {std::wstring name;int cmd,flags;};
+ struct View {std::wstring title;std::vector<Entry> rows;int page=0,pages=1;WORD gen=0;};
+ std::shared_ptr<const View> current;
+ auto read(){return std::atomic_load(&current);}
+ // All navigation and menu generation runs on the message thread.
+ std::vector<int> path,history;
+ int page=0,kind=3,slot=-1,status=0;
+ void publish(std::shared_ptr<const View> v){std::atomic_store(&current,std::move(v));g_contentDirty=true;g_forceFullPaint=true;}
+ void rebuild(HMENU root,WORD gen){
+    auto v=std::make_shared<View>();v->gen=gen;v->title=kind==4?L"Виджеты":L"Настройки";
+    HMENU menu=root;
+    for(int index:path){
+        auto child=GetSubMenu(menu,index);
+        if(!child){path.clear();history.clear();page=0;menu=root;break;}
+        wchar_t title[256]{};GetMenuStringW(menu,index,title,256,MF_BYPOSITION);
+        v->title=title;menu=child;
+    }
+    for(int i=0;i<GetMenuItemCount(menu);i++){
+        wchar_t name[512]{};MENUITEMINFOW m{sizeof(m)};
+        m.fMask=MIIM_FTYPE|MIIM_STATE|MIIM_ID|MIIM_SUBMENU|MIIM_STRING;m.dwTypeData=name;m.cch=511;
+        if(!GetMenuItemInfoW(menu,i,TRUE,&m)||(m.fType&MFT_SEPARATOR))continue;
+        bool pos=m.wID>=31010&&m.wID<=31016;
+        int flags=(m.hSubMenu?2:0)|((m.fState&MFS_DISABLED)||(pos&&slot<0)?4:0)|
+                  ((m.fState&MFS_CHECKED)||(pos&&int(m.wID)==31010+slot)?8:0);
+        v->rows.push_back({name,m.hSubMenu?i:int(m.wID),flags});
+    }
+    if(path.empty()&&kind==3){
+        bool ai=Wh_GetIntValue(L"LayoutAI",0)!=0;
+        v->rows.insert(v->rows.begin(),{ai?L"ИИ · Gemini включён":L"ИИ · отправлять схему в Gemini", -2, ai?8:0});
+        v->rows.push_back({L"Вернуть Unbounded и Liquid Glass",-5,0});
+        v->rows.push_back({L"Телефоны · KDE Connect",-3,0});
+        v->rows.push_back({status==1?L"Проверяем обновления…":status==2?L"Версия актуальна · 1.0.2":status==3?L"Ошибка обновления · повторить":L"Проверить обновления",-4,status==1?4:0});
+    }
+    v->pages=std::max(1,int(v->rows.size()+3)/4);
+    v->page=page=std::clamp(page,0,v->pages-1);
+    publish(v);
+ }
+ int hit(float x,float y){
+    if(x<22||x>353)return -1;
+    if(y>=11&&y<=40)return x<82?0:x>=318?2:x>=268?1:-1;
+    if(y<44||y>=168)return -1;
+    return 3+int(y-44)/31;
+ }
+ void refresh();void click(int id);void open(int which);
+}
+
+namespace Deck {
 int action(int card,float x,float y) {
+    if(card==11&&Panel::read())return Panel::hit(x,y);
     if(card==10 && x>=211&&x<347&&y>=136&&y<165)return 6;
     if(card!=11 || x<22 || x>=352 || (x>=183 && x<191) || y<40 || y>=162)return -1;
     int row=int(y-40)/43;
@@ -15756,12 +15829,13 @@ namespace Deck {
 void click(int card,float x,float y){
  auto inside=[&](float l,float t,float w,float h){return x>=l&&x<l+w&&y>=t&&y<t+h;};
  if(card==11){
+  if(Panel::read()){Panel::click(action(card,x,y));return;}
   switch(action(card,x,y)){
-   case 0:Assist::send(25,0);break;
+   case 0:Panel::open(3);break;
    case 1:Assist::send(20);break;
    case 2:toggleAuto();break;
    case 3:Assist::send(9);break;
-   case 4:Assist::send(25,1);break;
+   case 4:Panel::open(4);break;
    case 5:Assist::send(21);break;
   }
  }else if(card==14){
@@ -22078,7 +22152,7 @@ constexpr int ClockCharacterIndex(int id) {
     return 0;
 }
 static_assert(kClockCharacterBase + kClockCharacterCount <= kMediaSourceMenuIdBase);
-std::atomic<int> g_clockCharacter{0};
+std::atomic<int> g_clockCharacter{ClockCharacterIndex(6)};
 constexpr UINT kClockMotionCommand = 95;
 static_assert(kClockCharacterBase + kClockCharacterCount <= kClockMotionCommand);
 std::atomic<bool> g_clockMotion{true};
@@ -22225,11 +22299,55 @@ static LRESULT SendTraySnapshot(HWND hwnd, HMENU root, HMENU content) {
     return response;
 }
 
+void DispatchTrayCommand(HWND,LPARAM);
+static LRESULT PrepareTray(HWND hwnd,int kind);
+namespace Panel {
+ void refresh(){PrepareTray(g_hwnd,kind);}
+ void open(int which){
+    path.clear();history.clear();page=0;kind=which;slot=-1;
+    Assist::send(31);refresh();
+ }
+ void click(int id){
+    auto v=read();if(!v||id<0)return;
+    if(id==0){
+        if(path.empty()){publish(nullptr);return;}
+        path.pop_back();page=history.back();history.pop_back();refresh();return;
+    }
+    if(id<=2){page=(page+(id==1?-1:1)+v->pages)%v->pages;refresh();return;}
+    int row=v->page*4+id-3;
+    if(row>=int(v->rows.size()))return;
+    auto e=v->rows[row];if(e.flags&4)return;
+    if(e.flags&2){history.push_back(page);path.push_back(e.cmd);page=0;}
+    else if(e.cmd==-2){
+        int value=!Wh_GetIntValue(L"LayoutAI",0);Wh_SetIntValue(L"LayoutAI",value);
+        Assist::send(32,value);
+    }
+    else if(e.cmd==-5){
+        constexpr wchar_t face[]=L"Unbounded";
+        if(!RegSetKeyValueW(HKEY_CURRENT_USER,cfgKey,L"Themes.FontFamily",REG_SZ,face,sizeof(face))&&Wh_SetIntValue(L"ClockCharacter",6)){
+            g_clockCharacter.store(ClockCharacterIndex(6));LoadSettings();publish(nullptr);g_idleTab=0;g_layoutDirty=true;return;
+        }
+    }
+    else if(e.cmd==-3)Assist::send(21);
+    else if(e.cmd==-4){status=1;Assist::send(33);}
+    else{
+        if(e.cmd>=31010&&e.cmd<=31016)slot=e.cmd-31010;
+        DispatchTrayCommand(g_hwnd,MAKELPARAM(e.cmd,v->gen));
+    }
+    refresh();
+ }
+}
+
 static LRESULT PrepareTray(HWND hwnd, int kind) {
     HMENU menu=CreatePopupMenu();
     if(!menu)return 0;
-    if(kind==1) {
+    auto embedded=[&](HMENU root){
+        ++traySnapshot.generation;traySnapshot.enabled.clear();std::wstring scratch;
+        EncodeMenu(root,0,scratch);Panel::rebuild(root,traySnapshot.generation);DestroyMenu(menu);return LRESULT(1);
+    };
+    if(kind==1||kind==4) {
         WidgetPrefs::menu(menu,GetSettingsCopy());
+        if(kind==4)return embedded(GetSubMenu(menu,0));
         return SendTraySnapshot(hwnd,menu,GetSubMenu(menu,0));
     }
     if(kind==2) {
@@ -22454,6 +22572,7 @@ static LRESULT PrepareTray(HWND hwnd, int kind) {
     traySnapshot.songTitle=std::move(songTitle);
     traySnapshot.songArtist=std::move(songArtist);
     traySnapshot.songUrl=std::move(songUrl);
+    if(kind==3)return embedded(menu);
     return SendTraySnapshot(hwnd,menu,menu);
 }
 
@@ -23791,7 +23910,7 @@ private:
                                 DWRITE_FONT_STRETCH stretch, float size,
                                 ComPtr<IDWriteTextFormat>& out) {
             HRESULT hr = dwriteFactory_->CreateTextFormat(
-                family, nullptr, weight, style, stretch, size, L"", &out);
+                family, IslandFonts(dwriteFactory_.Get(),family), weight, style, stretch, size, L"", &out);
             if (FAILED(hr) || !out) {
                 if (fallback && wcscmp(family, fallback) != 0) {
                     hr = dwriteFactory_->CreateTextFormat(
@@ -27144,7 +27263,7 @@ private:
                     return;
                 }
                 HRESULT hr = dwriteFactory_->CreateTextFormat(
-                    activeFamily, nullptr, DWRITE_FONT_WEIGHT_BLACK, DWRITE_FONT_STYLE_NORMAL,
+                    activeFamily, IslandFonts(dwriteFactory_.Get(),activeFamily), DWRITE_FONT_WEIGHT_BLACK, DWRITE_FONT_STYLE_NORMAL,
                     DWRITE_FONT_STRETCH_NORMAL, size, L"", &out);
                 if (FAILED(hr) || !out) {
                     out.Reset();
@@ -27539,12 +27658,33 @@ private:
             txt(d.failed?L"Ошибка теста · повторите":d.running?L"Яндекс · идёт замер…":d.at.empty()?L"Нет данных":L"Замер "+d.at,25,138,181,26,10,mut);
             box(211,136,136,29,true,6);mid(d.running?L"Измеряем…":remain?L"Через "+std::to_wstring(remain)+L" с":L"Измерить",215,136,128,29,11,hue);
         }else if(card==11){
-          title(L"Настройки",L"Luma Island  ·  1.0.1");
-          const wchar_t* labels[]={L"Меню и виджеты  ›",L"Все параметры  ›",autoMeter?L"Замер · 10 мин":L"Замер · вручную",L"Звук · Skydive",L"Виджеты",L"KDE Connect"};
+          if(auto view=Panel::read()){
+            box(22,12,60,27,false,0);mid(L"Назад",23,12,58,27,11,hue);
+            mid(view->title,86,12,177,27,13,fg);
+            if(view->pages>1){
+              box(268,12,27,27,false,1);mid(L"‹",268,11,27,27,17,hue);
+              box(324,12,27,27,false,2);mid(L"›",324,11,27,27,17,hue);
+              mid(std::to_wstring(view->page+1)+L"/"+std::to_wstring(view->pages),295,12,29,27,11,mut);
+            }
+            for(int j=0;j<4;j++){
+                int index=view->page*4+j;if(index>=int(view->rows.size()))break;
+                const auto& e=view->rows[index];float y=44+31*j;
+                box(22,y,329,28,(e.flags&8)!=0,j+3);
+                txt(e.name,34,y,280,28,11.8f,(e.flags&4)?WithAlpha(mut,.54f):fg);
+                if(e.flags&2)mid(L"›",319,y,26,27,16,hue);
+                else if(e.flags&8){
+                    auto brush=AcquireBrush(hue);
+                    target_->FillEllipse(D2D1::Ellipse({331,y+14},4,4),brush);
+                }
+            }
+          }else{
+          title(L"Настройки",L"Luma Island  ·  1.0.2");
+          const wchar_t* labels[]={L"Управление  ›",L"Все параметры  ›",autoMeter?L"Замер · 10 мин":L"Замер · вручную",L"Звук · Skydive",L"Виджеты",L"KDE Connect"};
           for(int i=0;i<6;i++){
               float x=i%2?191:22,y=40+(i/2)*43.f;
               box(x,y,161,36,i<2||(i==2&&autoMeter),i);
               mid(labels[i],x+5,y,151,36,12,i>=4||i==2?hue:fg);
+          }
           }
         }else{
 
@@ -29178,7 +29318,7 @@ private:
         const wchar_t* family =
             settings.fontFamily.empty() ? L"Segoe UI Variable Display" : settings.fontFamily.c_str();
         HRESULT hr = dwriteFactory_->CreateTextFormat(
-            family, nullptr, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL,
+            family, IslandFonts(dwriteFactory_.Get(),family), DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL, 15.0f * ts, L"", &immFormat_);
         if (FAILED(hr) || !immFormat_) {
             immFormat_.Reset();
@@ -29464,7 +29604,7 @@ private:
         for (int attempt = 0; attempt < 8; ++attempt) {
             ComPtr<IDWriteTextFormat> fmt;
             HRESULT hr = dwriteFactory_->CreateTextFormat(
-                family, nullptr, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL,
+                family, IslandFonts(dwriteFactory_.Get(),family), DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL, size, L"", &fmt);
             if (FAILED(hr) || !fmt) {
                 fmt.Reset();
@@ -32832,7 +32972,7 @@ private:
             settings.fontFamily.empty() ? L"Segoe UI Variable Small" : settings.fontFamily.c_str();
         auto make = [&](DWRITE_FONT_STYLE style, float size, ComPtr<IDWriteTextFormat>& out) {
             HRESULT hr = dwriteFactory_->CreateTextFormat(
-                family, nullptr, DWRITE_FONT_WEIGHT_NORMAL, style, DWRITE_FONT_STRETCH_NORMAL,
+                family, IslandFonts(dwriteFactory_.Get(),family), DWRITE_FONT_WEIGHT_NORMAL, style, DWRITE_FONT_STRETCH_NORMAL,
                 size, L"", &out);
             if (FAILED(hr) || !out) {
                 out.Reset();
@@ -35973,6 +36113,8 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             return 0;
 
         case Assist::msg:
+            if(wParam==31){Panel::slot=int(lParam)-1;if(Panel::read())Panel::refresh();return 0;}
+            if(wParam==33){Panel::status=int(lParam);if(Panel::read())Panel::refresh();return 0;}
             if(wParam==30){if(PlayerLaunch::openMask.exchange(int(lParam))!=int(lParam))g_contentDirty=true;return 0;}
             if(wParam==24&&((lParam&3)==1||(lParam&3)==2)){
                 const int app=int(lParam&3),gen=int(lParam>>2);
@@ -36770,6 +36912,11 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             const ULONGLONG wheelNow = GetTickCount64();
             const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
             if (delta == 0) return 0;
+            if(auto panel=Panel::read();panel&&panel->pages>1&&DeckTab(settings)==11){
+                static int accumulated=0;accumulated+=delta;
+                if(abs(accumulated)>=WHEEL_DELTA){Panel::click(accumulated>0?1:2);accumulated=0;}
+                return 0;
+            }
 
             // File Tray: with the cursor over the list, the wheel scrolls it row by row.
             // At the top / bottom edge the list swallows leftover inertia of the same
@@ -37010,7 +37157,7 @@ DWORD WINAPI RenderThreadProc(void*) {
     g_clockMotion.store(Wh_GetIntValue(L"ClockMotion", 1) != 0);
     g_previewClockMotion.store(false);
     g_clockReaction = {};
-    const int character = Wh_GetIntValue(L"ClockCharacter", 0);
+    const int character = Wh_GetIntValue(L"ClockCharacter", 6);
     g_clockCharacter.store(ClockCharacterIndex(character));
     WidgetPrefs::load();g_idleTab=HomeIndex(*CurrentSettings());
     g_pinnedExpanded.store(Wh_GetIntValue(L"PinnedExpanded", 0) != 0);

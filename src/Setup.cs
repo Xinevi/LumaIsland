@@ -11,10 +11,10 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 [assembly:AssemblyTitle("Luma Island Setup")]
-[assembly:AssemblyVersion("1.0.1.0")]
+[assembly:AssemblyVersion("1.0.2.0")]
 
 static class Setup {
- const string VersionText="1.0.1";
+ const string VersionText="1.0.2";
 #if SANDBOX
  const string Name="LumaIsland.SetupTest";
  static readonly bool Sandbox=true;
@@ -27,7 +27,7 @@ static class Setup {
  static readonly string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs",Name);
  static readonly string here=Assembly.GetExecutingAssembly().Location;
  static string Shortcut{get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"Luma Island.lnk");}}
- static readonly string[] Files={"Island.exe","IslandAssist.exe","IslandMeter.exe","Microsoft.Web.WebView2.WinForms.dll","Microsoft.Web.WebView2.Core.dll","WebView2Loader.dll","LICENSE","LICENSE.txt","NOTICE.txt","Remove.exe"};
+ static readonly string[] Files={"Island.exe","IslandAssist.exe","IslandMeter.exe","Microsoft.Web.WebView2.WinForms.dll","Microsoft.Web.WebView2.Core.dll","WebView2Loader.dll","LICENSE","LICENSE.txt","NOTICE.txt","Unbounded.ttf","Unbounded-OFL.txt","Remove.exe"};
  static string Quote(string file){return "\""+file+"\"";}
  static string Current(){
   using(var k=Registry.CurrentUser.OpenSubKey(Key)){
@@ -112,7 +112,7 @@ static class Setup {
  static void Install(bool boot,bool fail){
   var previous=Current();bool oldBoot=Autostart();
   var dir=Path.Combine(root,"app-"+VersionText+"-"+Guid.NewGuid().ToString("N").Substring(0,12));
-  Directory.CreateDirectory(dir);bool switching=false;string migrated=null;
+  Directory.CreateDirectory(dir);bool switching=false,oldFont=false;string migrated=null;
   try{
    using(var zip=new ZipArchive(Assembly.GetExecutingAssembly().GetManifestResourceStream("payload"),ZipArchiveMode.Read)){
     foreach(string name in Files.Where(n=>n!="Remove.exe")){
@@ -123,12 +123,22 @@ static class Setup {
    File.Copy(here,Path.Combine(dir,"Remove.exe"));
    Defaults();Stop();switching=true;
    migrated=UpgradeSongKey(previous);
+   // Migrate the original uncustomized theme once. Explicit clock selections win.
+   if(previous!=null && (Path.GetFileName(previous).StartsWith("app-1.0.0-")||Path.GetFileName(previous).StartsWith("app-1.0.1-"))){
+    using(var prefs=Registry.CurrentUser.OpenSubKey(Key+@"\Settings",true))
+    using(var opts=Registry.CurrentUser.OpenSubKey(Key+@"\Options")){
+     if((opts==null||opts.GetValue("ClockCharacter")==null)&&prefs.GetValue("Themes.FontFamily") as string=="Segoe UI"){
+      oldFont=true;prefs.SetValue("Themes.FontFamily","Unbounded");
+     }
+    }
+   }
    Start(dir);
    Register(dir,boot);
    if(fail)throw new IOException("Rollback test");
   }catch{
    if(switching){
     Stop();
+    if(oldFont)using(var prefs=Registry.CurrentUser.CreateSubKey(Key+@"\Settings"))prefs.SetValue("Themes.FontFamily","Segoe UI");
     if(migrated!=null)using(var prefs=Registry.CurrentUser.CreateSubKey(Key+@"\Settings"))prefs.SetValue("Shortcuts.SongIdKey",migrated);
     if(previous!=null){Register(previous,oldBoot);Start(previous,true);}else Forget();
    }
@@ -145,7 +155,7 @@ static class Setup {
  static bool Prompt(ref bool boot){
   using(var f=new Form{Icon=Icon.ExtractAssociatedIcon(here),Text="Установка Luma Island",StartPosition=FormStartPosition.CenterScreen,ClientSize=new Size(532,425),AutoScaleMode=AutoScaleMode.Dpi,
      FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,BackColor=Color.FromArgb(23,26,36),ForeColor=Color.White,Font=new Font("Segoe UI",10)}){
-   f.Controls.Add(new Label{Text="Luma Island   1.0.1",Bounds=new Rectangle(26,18,490,54),Font=new Font("Segoe UI Semibold",23)});
+   f.Controls.Add(new Label{Text="Luma Island   1.0.2",Bounds=new Rectangle(26,18,490,54),Font=new Font("Segoe UI Semibold",23)});
    f.Controls.Add(new Label{Bounds=new Rectangle(30,85,470,206),Text="Для текущего пользователя Windows x64. Параметры сохраняются при обновлении. Настройки на последней странице островка.\r\n\r\nПрограмма проверяет подписанные обновления на GitHub. Для погоды по умолчанию используется IP. Можно задать город в параметрах.\r\n\r\nДля замера скорости нужен WebView2. Телефоны, плееры и Wave Link подключаются отдельно. Маршрутизация звука останется прежней."});
    var startup=new CheckBox{Text="Запускать с Windows",Checked=boot,Bounds=new Rectangle(30,297,355,32)};
    var ok=new Button{Text=Current()==null?"Установить":"Обновить",Bounds=new Rectangle(300,359,202,42),DialogResult=DialogResult.OK,BackColor=Color.FromArgb(173,219,255),ForeColor=Color.Black,FlatStyle=FlatStyle.Flat};

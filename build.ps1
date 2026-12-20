@@ -27,14 +27,14 @@ if(!$Sdk){
 }
 $core='Microsoft.Web.WebView2.Core.dll'
 $wf='Microsoft.Web.WebView2.WinForms.dll'
-Copy-Item "$Sdk\lib\net462\$core","$Sdk\lib\net462\$wf","$Sdk\runtimes\win-x64\native\WebView2Loader.dll","$Sdk\NOTICE.txt","$Sdk\LICENSE.txt","LICENSE" $stage
+Copy-Item "$Sdk\lib\net462\$core","$Sdk\lib\net462\$wf","$Sdk\runtimes\win-x64\native\WebView2Loader.dll","$Sdk\NOTICE.txt","$Sdk\LICENSE.txt","LICENSE","assets/Unbounded.ttf","assets/Unbounded-OFL.txt" $stage
 $flags=@('/nologo','/win32icon:out\island.ico','/codepage:65001','/optimize+','/platform:x64','/target:winexe','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll')
-& "$n\csc.exe" @flags /out:"$stage\IslandAssist.exe" /r:"$n\WPF\UIAutomationClient.dll" /r:"$n\WPF\UIAutomationTypes.dll" /r:"$n\WPF\WindowsBase.dll" /r:Accessibility.dll /r:System.Management.dll /r:Microsoft.CSharp.dll /resource:assets\release.pub,release.pub src\IslandAssist.cs src\Desktop.cs src\Tray.cs src\Labels.cs src\Update.cs
+& "$n\csc.exe" @flags /out:"$stage\IslandAssist.exe" /r:"$n\WPF\UIAutomationClient.dll" /r:"$n\WPF\UIAutomationTypes.dll" /r:"$n\WPF\WindowsBase.dll" /r:Accessibility.dll /r:System.Management.dll /r:Microsoft.CSharp.dll /resource:assets\release.pub,release.pub src\IslandAssist.cs src\Desktop.cs src\Tray.cs src\Labels.cs src\Update.cs src\Layout.cs
 Assert-Build
 & "$n\csc.exe" @flags /out:"$stage\IslandMeter.exe" /r:"$stage\$core" /r:"$stage\$wf" src\Meter.cs
 Assert-Build
 if(!(Test-Path src\Setup.cs)){throw 'Missing setup'}
-$files=@('Island.exe','IslandAssist.exe','IslandMeter.exe',$core,$wf,'WebView2Loader.dll','LICENSE','LICENSE.txt','NOTICE.txt')|ForEach-Object {Join-Path $stage $_}
+$files=@('Island.exe','IslandAssist.exe','IslandMeter.exe',$core,$wf,'WebView2Loader.dll','LICENSE','LICENSE.txt','NOTICE.txt','Unbounded.ttf','Unbounded-OFL.txt')|ForEach-Object {Join-Path $stage $_}
 Compress-Archive -LiteralPath $files -DestinationPath out/payload.zip -Force
 $setup='out\LumaIsland-Setup.exe'
 if($TestSetup){$flags+='/define:SANDBOX';$setup='out\Sandbox.exe'}
