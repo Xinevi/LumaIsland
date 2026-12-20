@@ -41,6 +41,7 @@ sealed partial class IslandAssist:NativeWindow {
  [DllImport("user32")]static extern IntPtr SetWinEventHook(uint first,uint last,IntPtr module,Callback fn,uint pid,uint tid,uint flags);
  [DllImport("user32")]static extern bool UnhookWinEvent(IntPtr hook);
  [DllImport("user32")]static extern IntPtr GetForegroundWindow();
+ [DllImport("user32")]static extern IntPtr GetAncestor(IntPtr h,uint flags);
  [DllImport("user32")]static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
  [DllImport("user32")]static extern bool IsWindow(IntPtr hwnd);
  [DllImport("user32")]static extern bool IsIconic(IntPtr hwnd);
@@ -135,7 +136,14 @@ sealed partial class IslandAssist:NativeWindow {
  }
  void Watch(IntPtr hook,uint ev,IntPtr h,int id,int child,uint thread,uint tick){
   if(!ready||h==IntPtr.Zero||h==host)return;
-  if(ev>=0x8000&&h!=observed&&h!=GetForegroundWindow())return;
+  if(ev>=0x8000&&h!=observed&&h!=GetForegroundWindow()){
+   var root=GetAncestor(h,2);
+   if(root==IntPtr.Zero||(root!=observed&&root!=GetForegroundWindow()))return;
+   // Child show/hide and layout changes must not restart the top-level
+   // move debounce continuously while a progress indicator is animated.
+   if(!delay.Enabled)delay.Start();
+   return;
+  }
   if(ev==3||(ev==0x800B&&id==0)){generation++;delay.Stop();}
   if(!delay.Enabled)delay.Start();
  }
@@ -188,7 +196,7 @@ sealed partial class IslandAssist:NativeWindow {
       return true;
     },IntPtr.Zero);
     if(tracking||win.IntersectsWith(original)||blockers.Any(b=>b.IntersectsWith(original)))blockers.AddRange(Bounds(h));
-    scanMs=(int)Math.Max(1600,Math.Min(12000,cost.ElapsedMilliseconds*30));
+    scanMs=(int)Math.Max(1300,Math.Min(6500,cost.ElapsedMilliseconds*12));
     if(cost.ElapsedMilliseconds>900){slowH=h;retry=DateTime.UtcNow.AddSeconds(20);}
     result=Choose(area,original,blockers);
     if(known&&result!=0&&SafeChoice(last,area,original,blockers))result=last;
@@ -196,7 +204,7 @@ sealed partial class IslandAssist:NativeWindow {
     else if(result==0&&known&&last!=0&&DateTime.UtcNow<returnAfter&&SafeChoice(last,area,original,blockers))result=last;
     else if(epoch==generation&&fg==GetForegroundWindow())result=Suggest(area,original,blockers,result,epoch,h);
    }catch{scanMs=5000;}
-   earliestRescan=DateTime.UtcNow.AddMilliseconds(Math.Max(240,Math.Min(3000,cost.ElapsedMilliseconds*5)));
+   earliestRescan=DateTime.UtcNow.AddMilliseconds(Math.Max(220,Math.Min(950,cost.ElapsedMilliseconds*3)));
    completed=epoch;
    if(epoch==generation&&GetForegroundWindow()==fg)PostMessage(Handle,Msg,(IntPtr)11,(IntPtr)result);
    busy=false;PostMessage(Handle,Msg,(IntPtr)12,IntPtr.Zero);
