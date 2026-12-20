@@ -45,7 +45,7 @@ sealed partial class IslandAssist {
   }
  }
  static bool SafeChoice(int n,Rectangle area,Rectangle origin,List<Rectangle> boxes){
-  if(n<0||n>6)return false;
+  if(n<0||n>12)return false;
   var rect=Slot(area,origin,n);
   return area.Contains(rect)&&!boxes.Any(r=>r.IntersectsWith(rect));
  }
@@ -53,6 +53,9 @@ sealed partial class IslandAssist {
  // encounter instead of moving twice while the user is aiming at the island.
  int Suggest(Rectangle area,Rectangle original,List<Rectangle> boxes,int local,int epoch,IntPtr window){
   if(!smartLayout||local==0||closing)return local;
+  // The cloud API understands the seven original slots. If none fits, use
+  // the additional local positions without spending the shared quota.
+  if(!Enumerable.Range(0,7).Any(i=>SafeChoice(i,area,original,boxes)))return local;
   var body=LayoutBody(area,original,boxes);if(body==null)return local;
   lock(layoutCache){
    int n;

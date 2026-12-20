@@ -18,6 +18,7 @@ sealed partial class IslandAssist:NativeWindow {
  const int Msg=0x8492;
  IntPtr host;
  uint hostPid;
+ readonly int selfPid=Process.GetCurrentProcess().Id;
  string lastApp="";
  int anchorX,anchorY,measured=-1;
  bool ready;
@@ -26,6 +27,9 @@ sealed partial class IslandAssist:NativeWindow {
  DateTime retry;
  volatile int generation;
  int jobState,reported=-1;
+ DateTime nextScan,returnAfter,earliestRescan;
+ volatile int scanMs=1800;
+ IntPtr observed;
  IntPtr settledWindow;
  string settledBody,jobBody;
  void State(int value){if(reported!=value){reported=value;Reply(35,value);}}
@@ -66,22 +70,25 @@ sealed partial class IslandAssist:NativeWindow {
  static int Choose(Rectangle area,Rectangle original,List<Rectangle> boxes){
   if(!boxes.Any(r=>r.IntersectsWith(original)))return 0;
   int best=0;double min=double.MaxValue;
-  for(int i=0;i<6;i++){
-   int x=i%3==0?area.Left+16:i%3==1?area.Left+(area.Width-original.Width)/2:area.Right-original.Width-16;
-   Rectangle q=new Rectangle(x,i<3?area.Top+12:area.Bottom-original.Height-12,original.Width,original.Height);
-   double score=(Math.Abs(x-original.Left)+Math.Abs(q.Top-original.Top))*.001;
+  for(int i=0;i<12;i++){
+   Rectangle q=Slot(area,original,i+1);
+   if(!area.Contains(q))continue;
+   double score=(Math.Abs(q.Left-original.Left)+Math.Abs(q.Top-original.Top))*.001+(i>=6?10:0);
    foreach(Rectangle r in boxes){var a=Rectangle.Intersect(q,r);score+=a.Width*a.Height;}
    if(score<min){min=score;best=i+1;}
   }return best;
  }
  static List<Rectangle> Bounds(IntPtr h){
   var rects=new List<Rectangle>();
-  var req=new CacheRequest();req.Add(A.BoundingRectangleProperty);req.Add(A.IsOffscreenProperty);
+  var req=new CacheRequest();req.Add(A.BoundingRectangleProperty);req.Add(A.IsOffscreenProperty);req.Add(A.ControlTypeProperty);
   req.AutomationElementMode=AutomationElementMode.None;
   var root=A.FromHandle(h);
   using(req.Activate()){
-   foreach(A c in All(root,new OrCondition(Is(CT.Edit),Is(CT.Button),Is(CT.ComboBox),Is(CT.SplitButton)))){
+   foreach(A c in All(root,new OrCondition(Is(CT.Edit),Is(CT.Button),Is(CT.ComboBox),Is(CT.SplitButton),
+     Is(CT.CheckBox),Is(CT.RadioButton),Is(CT.TabItem),Is(CT.MenuItem),Is(CT.Hyperlink),Is(CT.Slider),
+     Is(CT.ProgressBar),Is(CT.Spinner),Is(CT.StatusBar),Is(CT.Text),new PropertyCondition(A.HasKeyboardFocusProperty,true)))){
     var b=c.Cached.BoundingRectangle;if(b.IsEmpty||c.Cached.IsOffscreen||b.Width<3||b.Height<3)continue;
+    if(c.Cached.ControlType==CT.Text && (b.Height>100||b.Width>800))continue;
     rects.Add(Rectangle.FromLTRB((int)Math.Floor(b.Left)-6,(int)Math.Floor(b.Top)-6,(int)Math.Ceiling(b.Right)+6,(int)Math.Ceiling(b.Bottom)+6));
    }
   }return rects;
@@ -106,39 +113,67 @@ sealed partial class IslandAssist:NativeWindow {
   if(n==0)return origin;
   int i=n-1;
   return new Rectangle(i%3==0?area.Left+16:i%3==1?area.Left+(area.Width-origin.Width)/2:area.Right-origin.Width-16,
-    i<3?area.Top+12:area.Bottom-origin.Height-12,origin.Width,origin.Height);
+    i<3?area.Top+12:i<6?area.Bottom-origin.Height-12:area.Top+(area.Height-origin.Height)*(i<9?1:2)/3,origin.Width,origin.Height);
+ }
+ // When focus is on the other monitor, inspect the visible window under
+ // the island instead of inspecting the full-screen game or resetting home.
+ IntPtr UnderIsland(Rectangle area){
+  IntPtr found=IntPtr.Zero;
+  var home=Origin();var current=Slot(area,home,Math.Max(0,measured));
+  EnumWindows(delegate(IntPtr q,IntPtr unused){
+   Box b;uint owner;int cloaked;
+   if(q==host||!IsWindowVisible(q)||IsIconic(q)||!GetWindowRect(q,out b))return true;
+   var r=Rectangle.FromLTRB(b.L,b.T,b.R,b.B);
+   if(r.Width<65||r.Height<30||(!r.IntersectsWith(home)&&!r.IntersectsWith(current)))return true;
+   GetWindowThreadProcessId(q,out owner);
+   if(owner==hostPid||Overlay(q)||DwmGetWindowAttribute(q,14,out cloaked,4)!=0||cloaked!=0)return true;
+   var cls=new System.Text.StringBuilder(96);GetClassName(q,cls,96);
+   if(cls.ToString()=="WorkerW"||cls.ToString()=="Progman")return true;
+   found=q;return false;
+  },IntPtr.Zero);
+  return found;
  }
  void Watch(IntPtr hook,uint ev,IntPtr h,int id,int child,uint thread,uint tick){
   if(!ready||h==IntPtr.Zero||h==host)return;
-  if(ev==0x800B&&(id!=0||h!=GetForegroundWindow()))return;
-  if(ev==0x8005&&h!=GetForegroundWindow())return;
-  if(ev==3||ev==0x800B){generation++;delay.Stop();}
+  if(ev>=0x8000&&h!=observed&&h!=GetForegroundWindow())return;
+  if(ev==3||(ev==0x800B&&id==0)){generation++;delay.Stop();}
   if(!delay.Enabled)delay.Start();
  }
  Rectangle Origin(){return new Rectangle(anchorX-fullW/2,anchorY,fullW,fullH);}
  void Check(){
   delay.Stop();if(busy){pending=1;return;}
-  IntPtr h=GetForegroundWindow();uint pid;GetWindowThreadProcessId(h,out pid);
-  if(pid==0||pid==hostPid||pid==Process.GetCurrentProcess().Id||IsIconic(h)||Overlay(h))return;
+  var area=Screen.FromPoint(new Point(anchorX,anchorY)).WorkingArea;
+  IntPtr fg=GetForegroundWindow(),h=fg;Box w;
+  if(!GetWindowRect(h,out w))return;
+  var intersection=Rectangle.Intersect(Rectangle.FromLTRB(w.L,w.T,w.R,w.B),area);
+  if(intersection.Width<16||intersection.Height<16){
+   h=UnderIsland(area);
+   if(h==IntPtr.Zero||!GetWindowRect(h,out w)){State(0);return;}
+  }
+  observed=h;
+  if(fg==jobWindow&&DateTime.UtcNow<earliestRescan){delay.Start();return;}
+  uint pid;GetWindowThreadProcessId(h,out pid);
+  if(pid==0||pid==hostPid||pid==selfPid||IsIconic(h)||Overlay(h))return;
   string name;
   try{using(var p=Process.GetProcessById((int)pid))name=p.ProcessName;}catch{return;}
   if(name=="ShellExperienceHost"||name=="StartMenuExperienceHost"||name=="SearchHost")return;
   int epoch=++generation;
-  var area=Screen.FromPoint(new Point(anchorX,anchorY)).WorkingArea;
-  Box w;if(!GetWindowRect(h,out w))return;
   var win=Rectangle.FromLTRB(w.L,w.T,w.R,w.B);
   // Switching to the other screen must not reset this screen's placement.
   if(!win.IntersectsWith(area)){State(0);return;}
   lastApp=name;
   var saved=Registry.GetValue(Pref,name,0);
-  if(saved is int&&(int)saved>0&&(int)saved<=6){State(0);Place((int)saved);return;}
+  int preferred=saved is int&&(int)saved>0&&(int)saved<=6?(int)saved:0;
+  if(preferred!=0&&!smartLayout){State(0);Place(preferred);return;}
   var original=Origin();var key=name+"|"+area+"|"+original;
   int last;bool known=positions.TryGetValue(key,out last);
-  if(h==slowH&&DateTime.UtcNow<retry){Place(last);return;}
-  if(CursorInPill()){delay.Start();return;}
-  busy=true;jobWindow=h;jobKey=key;jobState=0;jobBody=null;
+  if(h==slowH&&DateTime.UtcNow<retry)return;
+  if(CursorInPill())return;
+  busy=true;jobWindow=fg;jobKey=key;jobState=0;jobBody=null;
+  bool tracking=smartLayout;
+  nextScan=DateTime.UtcNow.AddMilliseconds(scanMs);
   ThreadPool.QueueUserWorkItem(delegate{
-   int result=last;var cost=Stopwatch.StartNew();
+   int result=known?last:Math.Max(0,measured);var cost=Stopwatch.StartNew();
    try{
     var blockers=new List<Rectangle>();
     // Owned palettes and small topmost windows can obscure either candidate.
@@ -152,14 +187,18 @@ sealed partial class IslandAssist:NativeWindow {
       }
       return true;
     },IntPtr.Zero);
-    if(win.IntersectsWith(original)||blockers.Any(b=>b.IntersectsWith(original)))blockers.AddRange(Bounds(h));
+    if(tracking||win.IntersectsWith(original)||blockers.Any(b=>b.IntersectsWith(original)))blockers.AddRange(Bounds(h));
+    scanMs=(int)Math.Max(1600,Math.Min(12000,cost.ElapsedMilliseconds*30));
     if(cost.ElapsedMilliseconds>900){slowH=h;retry=DateTime.UtcNow.AddSeconds(20);}
     result=Choose(area,original,blockers);
     if(known&&result!=0&&SafeChoice(last,area,original,blockers))result=last;
-    result=Suggest(area,original,blockers,result,epoch,h);
-   }catch{}
+    if(preferred!=0&&SafeChoice(preferred,area,original,blockers))result=preferred;
+    else if(result==0&&known&&last!=0&&DateTime.UtcNow<returnAfter&&SafeChoice(last,area,original,blockers))result=last;
+    else if(epoch==generation&&fg==GetForegroundWindow())result=Suggest(area,original,blockers,result,epoch,h);
+   }catch{scanMs=5000;}
+   earliestRescan=DateTime.UtcNow.AddMilliseconds(Math.Max(240,Math.Min(3000,cost.ElapsedMilliseconds*5)));
    completed=epoch;
-   if(epoch==generation&&GetForegroundWindow()==h)PostMessage(Handle,Msg,(IntPtr)11,(IntPtr)result);
+   if(epoch==generation&&GetForegroundWindow()==fg)PostMessage(Handle,Msg,(IntPtr)11,(IntPtr)result);
    busy=false;PostMessage(Handle,Msg,(IntPtr)12,IntPtr.Zero);
   });
  }
@@ -169,7 +208,7 @@ sealed partial class IslandAssist:NativeWindow {
   return Slot(area,Origin(),Math.Max(0,measured)).Contains(Cursor.Position);
  }
 
- void Place(int n){if(measured!=n){Reply(2,n);measured=n;}}
+ void Place(int n){if(measured!=n){Reply(2,n);measured=n;returnAfter=DateTime.UtcNow.AddMilliseconds(950);}}
  protected override void WndProc(ref Message m){
   if(m.Msg==0x004A){ReceiveMenu(ref m);return;}
   if(m.Msg!=Msg){base.WndProc(ref m);return;}
@@ -187,7 +226,7 @@ sealed partial class IslandAssist:NativeWindow {
     case 9:Wave();break;
     case 10:anchorX=(short)v;anchorY=(short)(v>>16);ready=true;generation++;delay.Stop();delay.Start();break;
     case 11:if(completed==generation && jobWindow==GetForegroundWindow()){if(!CursorInPill()){
-      Place(v);State(jobState);settledWindow=jobWindow;settledBody=jobBody;
+      Place(v);State(jobState);settledWindow=observed;settledBody=jobBody;
       if(jobKey!=null){if(positions.Count>=256)positions.Clear();positions[jobKey]=v;}
     }else delay.Start();}break;
     case 12:if(pending!=0){pending=0;delay.Start();}break;
@@ -215,10 +254,15 @@ sealed partial class IslandAssist:NativeWindow {
  IslandAssist(IntPtr h){
   host=h;GetWindowThreadProcessId(host,out hostPid);
   CreateHandle(new CreateParams{Caption="Island Assist",Parent=(IntPtr)(-3)});
-  delay.Interval=380;delay.Tick+=delegate{Check();};InitTray();
+  delay.Interval=280;delay.Tick+=delegate{Check();};InitTray();
   alive.Interval=650;alive.Tick+=delegate{uint pid;GetWindowThreadProcessId(host,out pid);if(pid!=hostPid||!IsWindow(host))Application.ExitThread();};alive.Start();
+  alive.Tick+=delegate{
+   if(smartLayout&&ready&&!busy&&!closing&&DateTime.UtcNow>=nextScan){
+    nextScan=DateTime.UtcNow.AddMilliseconds(scanMs);Check();
+   }
+  };
   onEvent=Watch;
-  foreach(uint ev in new uint[]{3,11,0x8005,0x800B,0x12})hooks.Add(SetWinEventHook(ev,ev,IntPtr.Zero,onEvent,0,0,2));
+  foreach(uint ev in new uint[]{3,11,0x8005,0x800B,0x12,0x8002,0x8003,0x8004,0x0115})hooks.Add(SetWinEventHook(ev,ev,IntPtr.Zero,onEvent,0,0,2));
   Reply(0,Handle.ToInt32());
  }
  static IntPtr Find(string name){

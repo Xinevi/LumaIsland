@@ -12440,10 +12440,11 @@ void SmartStage(StageLayout& s,float w,float h){
  int pos=Assist::slot.load()-1;
  if(w<1||h<1){Glide::initialized=Glide::active=false;Glide::frames=0;return;}
  RECT r=GetAnchorWorkRect();
- if(pos>=0&&pos<=5){
+ if(pos>=0&&pos<=11){
  int x=pos%3==0?r.left+16:pos%3==1?(r.left+r.right-int(w))/2:r.right-int(w)-16;
  s.origin.x=x-int(s.pillLeft);
- s.origin.y=(pos<3?r.top+12:r.bottom-int(h)-12)-int(s.pillTop);
+ int y=pos<3?r.top+12:pos<6?r.bottom-int(h)-12:r.top+(r.bottom-r.top-int(h))*(pos<9?1:2)/3;
+ s.origin.y=y-int(s.pillTop);
  }
     // Clamp the visible pill, not the oversized transparent backing surface.
     const int px=int(s.pillLeft),py=int(s.pillTop);
@@ -15577,6 +15578,7 @@ namespace Panel {
  auto read(){return std::atomic_load(&current);}
  // All navigation and menu generation runs on the message thread.
  std::vector<int> path,history;
+ ULONGLONG confirmOff=0;
  int page=0,kind=3,slot=-1,status=0,aiState=0;
  void publish(std::shared_ptr<const View> v){std::atomic_store(&current,std::move(v));g_contentDirty=true;g_forceFullPaint=true;}
  void rebuild(HMENU root,WORD gen){
@@ -15599,7 +15601,8 @@ namespace Panel {
     }
     if(path.empty()&&kind==3){
         bool ai=Wh_GetIntValue(L"LayoutAI",0)!=0;
-        v->rows.insert(v->rows.begin(),{ai?(aiState==1?L"Gemini · запрос…":aiState==2?L"Gemini · ответ в кэше":aiState==3?L"Gemini · применено":aiState==4?L"Gemini · нет связи":aiState==5?L"Gemini · выбор отклонён":L"Gemini · локально"):L"ИИ · отправлять схему в Gemini", -2, ai?8:0});
+        v->rows.insert(v->rows.begin(),{ai?(aiState==1?L"Gemini · запрос…":aiState==2?L"Gemini · ответ в кэше":aiState==3?L"Gemini · применено":aiState==4?L"Gemini · нет связи":aiState==5?L"Gemini · выбор отклонён":L"Gemini вкл. · локальный выбор"):L"ИИ · отправлять схему в Gemini", -2, ai?4:0});
+        if(ai)v->rows.push_back({GetTickCount64()<confirmOff?L"Подтвердить отключение ИИ":L"Отключить Gemini…",-6,0});
         v->rows.push_back({L"Вернуть Unbounded и Liquid Glass",-5,0});
         v->rows.push_back({L"Телефоны · KDE Connect",-3,0});
         v->rows.push_back({status==1?L"Проверяем обновления…":status==2?L"Версия актуальна · 1.0.3":status==3?L"Ошибка обновления · повторить":L"Проверить обновления",-4,status==1?4:0});
@@ -22366,8 +22369,10 @@ namespace Panel {
     if(row>=int(v->rows.size()))return;
     auto e=v->rows[row];if(e.flags&4)return;
     if(e.flags&2){history.push_back(page);path.push_back(e.cmd);page=0;}
-    else if(e.cmd==-2){
-        int value=!Wh_GetIntValue(L"LayoutAI",0);Wh_SetIntValue(L"LayoutAI",value);
+    else if(e.cmd==-2||e.cmd==-6){
+        if(e.cmd==-6&&GetTickCount64()>=confirmOff){confirmOff=GetTickCount64()+6000;refresh();return;}
+        confirmOff=0;int value=e.cmd==-2;
+        if(!Wh_SetIntValue(L"LayoutAI",value))return;
         Assist::send(32,value);
     }
     else if(e.cmd==-5){
@@ -36205,7 +36210,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             if(wParam==12)return PrepareTray(hwnd,int(lParam));
             if(wParam==14){DispatchTrayCommand(hwnd,lParam);return 0;}
             if(wParam==1&&Assist::gpu.exchange(int(lParam))==int(lParam))return 0;
-            if(wParam==2&&lParam>=0&&lParam<=6){Assist::slot=(int)lParam;g_forceFullPaint=true;SetPropW(hwnd,L"IslandSlot",(HANDLE)(lParam+1));}
+            if(wParam==2&&lParam>=0&&lParam<=12){Assist::slot=(int)lParam;g_forceFullPaint=true;SetPropW(hwnd,L"IslandSlot",(HANDLE)(lParam+1));}
             if(wParam==4)Assist::wave=(int)lParam;
             g_contentDirty=true;return 0;
         case WM_APP_LAYOUT_CHANGED:
