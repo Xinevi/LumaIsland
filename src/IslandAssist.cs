@@ -68,19 +68,48 @@ sealed partial class IslandAssist:NativeWindow {
  static PropertyCondition Is(CT t){return new PropertyCondition(A.ControlTypeProperty,t);}
  static A[] All(A root,Condition c){return root.FindAll(TreeScope.Descendants,c).Cast<A>().ToArray();}
  static bool Invoke(A a){object o;if(a!=null&&a.Current.IsEnabled&&a.TryGetCurrentPattern(TogglePattern.Pattern,out o)){((TogglePattern)o).Toggle();return true;}if(a!=null&&a.Current.IsEnabled&&a.TryGetCurrentPattern(InvokePattern.Pattern,out o)){((InvokePattern)o).Invoke();return true;}return false;}
+ // Windows and Chromium can omit caption and toolbar buttons from UIA.
+ // Keep their geometry separate from ordinary labels even on crowded screens.
+ sealed class Obstacles:List<Rectangle>{
+  public readonly List<Rectangle> chrome=new List<Rectangle>(),controls=new List<Rectangle>();
+  public void Reserve(Rectangle r){if(r.Width>0&&r.Height>0){chrome.Add(r);Add(r);}}
+ }
+ [DllImport("user32")]static extern uint GetDpiForWindow(IntPtr h);
+ static Obstacles WindowZones(Rectangle win,Rectangle area,double scale,bool caption,bool editor){
+  var zones=new Obstacles();
+  if(win.Width<150||win.Height<70)return zones;
+  int top=Math.Max(win.Top,area.Top-12);
+  int right=Math.Min(win.Right,area.Right+12);
+  if(caption||editor||win.Width>=area.Width*.75&&win.Height>=area.Height*.6){
+   zones.Reserve(Rectangle.Intersect(area,Rectangle.FromLTRB(right-(int)(206*scale),top,right,top+(int)(90*scale))));
+   if(win.Width>460*scale&&win.Height>300*scale){
+    zones.Reserve(Rectangle.Intersect(area,Rectangle.FromLTRB(win.Left,top,win.Right,top+(int)((editor?100:82)*scale))));
+   }
+  }
+  if(editor&&win.Height>430*scale){
+   // Preserve the composer and its submit/attachment controls.
+   int bottom=Math.Min(area.Bottom,win.Bottom);
+   zones.Reserve(Rectangle.Intersect(area,Rectangle.FromLTRB(win.Left,bottom-(int)(165*scale),win.Right,bottom)));
+  }
+  return zones;
+ }
  static int Choose(Rectangle area,Rectangle original,List<Rectangle> boxes){
-  if(!boxes.Any(r=>r.IntersectsWith(original)))return 0;
-  int best=0;double min=double.MaxValue;
-  for(int i=0;i<12;i++){
+  if(area.Contains(original)&&!boxes.Any(r=>r.IntersectsWith(original)))return 0;
+  var z=boxes as Obstacles;
+  int best=0,bestRank=int.MaxValue;double min=double.MaxValue;
+  for(int i=-1;i<12;i++){
    Rectangle q=Slot(area,original,i+1);
    if(!area.Contains(q))continue;
+   int rank=z==null?0:z.chrome.Any(r=>r.IntersectsWith(q))?2:z.controls.Any(r=>r.IntersectsWith(q))?1:0;
+   if(rank>bestRank)continue;
    double score=(Math.Abs(q.Left-original.Left)+Math.Abs(q.Top-original.Top))*.001+(i>=6?10:0);
-   foreach(Rectangle r in boxes){var a=Rectangle.Intersect(q,r);score+=a.Width*a.Height;}
-   if(score<min){min=score;best=i+1;}
+   if(i>=6&&i%3==1)score+=4; // Avoid the middle of the document on ties.
+   foreach(Rectangle r in boxes){var a=Rectangle.Intersect(q,r);score+=(double)a.Width*a.Height;}
+   if(rank<bestRank||score<min){bestRank=rank;min=score;best=i+1;}
   }return best;
  }
  static List<Rectangle> Bounds(IntPtr h){
-  var rects=new List<Rectangle>();
+  var rects=new Obstacles();
   var req=new CacheRequest();req.Add(A.BoundingRectangleProperty);req.Add(A.IsOffscreenProperty);req.Add(A.ControlTypeProperty);
   req.AutomationElementMode=AutomationElementMode.None;
   var root=A.FromHandle(h);
@@ -90,14 +119,16 @@ sealed partial class IslandAssist:NativeWindow {
      Is(CT.ProgressBar),Is(CT.Spinner),Is(CT.StatusBar),Is(CT.Text),new PropertyCondition(A.HasKeyboardFocusProperty,true)))){
     var b=c.Cached.BoundingRectangle;if(b.IsEmpty||c.Cached.IsOffscreen||b.Width<3||b.Height<3)continue;
     if(c.Cached.ControlType==CT.Text && (b.Height>100||b.Width>800))continue;
-    rects.Add(Rectangle.FromLTRB((int)Math.Floor(b.Left)-6,(int)Math.Floor(b.Top)-6,(int)Math.Ceiling(b.Right)+6,(int)Math.Ceiling(b.Bottom)+6));
+    var box=Rectangle.FromLTRB((int)Math.Floor(b.Left)-6,(int)Math.Floor(b.Top)-6,(int)Math.Ceiling(b.Right)+6,(int)Math.Ceiling(b.Bottom)+6);
+    rects.Add(box);
+    if(c.Cached.ControlType!=CT.Text)rects.controls.Add(box);
    }
   }return rects;
  }
  const string Pref=@"HKEY_CURRENT_USER\Software\LumaIsland\Positions";
  void Reply(int op,int n){PostMessage(host,Msg,(IntPtr)op,(IntPtr)n);}
  int fullW=380,fullH=184,completed;
- IntPtr jobWindow;
+ IntPtr jobWindow,jobTarget;
  string jobKey;
  readonly Dictionary<string,int> positions=new Dictionary<string,int>();
  [DllImport("user32")]static extern bool IsWindowVisible(IntPtr h);
@@ -149,7 +180,7 @@ sealed partial class IslandAssist:NativeWindow {
  }
  Rectangle Origin(){return new Rectangle(anchorX-fullW/2,anchorY,fullW,fullH);}
  void Check(){
-  delay.Stop();if(busy){pending=1;return;}
+  delay.Stop();
   var area=Screen.FromPoint(new Point(anchorX,anchorY)).WorkingArea;
   IntPtr fg=GetForegroundWindow(),h=fg;Box w;
   if(!GetWindowRect(h,out w))return;
@@ -165,25 +196,34 @@ sealed partial class IslandAssist:NativeWindow {
   string name;
   try{using(var p=Process.GetProcessById((int)pid))name=p.ProcessName;}catch{return;}
   if(name=="ShellExperienceHost"||name=="StartMenuExperienceHost"||name=="SearchHost")return;
-  int epoch=++generation;
   var win=Rectangle.FromLTRB(w.L,w.T,w.R,w.B);
   // Switching to the other screen must not reset this screen's placement.
   if(!win.IntersectsWith(area)){State(0);return;}
   lastApp=name;
   var saved=Registry.GetValue(Pref,name,0);
   int preferred=saved is int&&(int)saved>0&&(int)saved<=6?(int)saved:0;
-  if(preferred!=0&&!smartLayout){State(0);Place(preferred);return;}
   var original=Origin();var key=name+"|"+area+"|"+original;
   int last;bool known=positions.TryGetValue(key,out last);
+  bool editor=name.Equals("Codex",StringComparison.OrdinalIgnoreCase)||name.Equals("ChatGPT",StringComparison.OrdinalIgnoreCase);
+  var blockers=WindowZones(win,area,Math.Max(1,GetDpiForWindow(h)/96.0),(GetWindowLong(h,-16)&0xC00000)!=0,editor);
+  bool atRisk=!SafeChoice(Math.Max(0,measured),area,original,blockers);
+  if(atRisk){
+   // Do not wait for a slow accessibility provider to uncover system controls.
+   int escape=known&&SafeChoice(last,area,original,blockers)?last:
+     editor&&SafeChoice(9,area,original,blockers)?9:Choose(area,original,blockers);
+   Place(escape);State(0);
+  }
+  if(busy){pending=1;return;}
+  int epoch=++generation;
+  if(preferred!=0&&!smartLayout&&SafeChoice(preferred,area,original,blockers)){State(0);Place(preferred);return;}
   if(h==slowH&&DateTime.UtcNow<retry)return;
   if(CursorInPill())return;
-  busy=true;jobWindow=fg;jobKey=key;jobState=0;jobBody=null;
+  busy=true;jobWindow=fg;jobTarget=h;jobKey=key;jobState=0;jobBody=null;
   bool tracking=smartLayout;
   nextScan=DateTime.UtcNow.AddMilliseconds(scanMs);
   ThreadPool.QueueUserWorkItem(delegate{
-   int result=known?last:Math.Max(0,measured);var cost=Stopwatch.StartNew();
+   int result=Math.Max(0,measured);var cost=Stopwatch.StartNew();
    try{
-    var blockers=new List<Rectangle>();
     // Owned palettes and small topmost windows can obscure either candidate.
     EnumWindows(delegate(IntPtr q,IntPtr unused){
       Box b;uint owner;GetWindowThreadProcessId(q,out owner);int cloaked;
@@ -195,18 +235,22 @@ sealed partial class IslandAssist:NativeWindow {
       }
       return true;
     },IntPtr.Zero);
-    if(tracking||win.IntersectsWith(original)||blockers.Any(b=>b.IntersectsWith(original)))blockers.AddRange(Bounds(h));
+    if(tracking||win.IntersectsWith(original)||blockers.Any(b=>b.IntersectsWith(original))){
+     var items=(Obstacles)Bounds(h);
+     blockers.AddRange(items);blockers.controls.AddRange(items.controls);
+    }
     scanMs=(int)Math.Max(1300,Math.Min(6500,cost.ElapsedMilliseconds*12));
     if(cost.ElapsedMilliseconds>900){slowH=h;retry=DateTime.UtcNow.AddSeconds(20);}
     result=Choose(area,original,blockers);
     if(known&&result!=0&&SafeChoice(last,area,original,blockers))result=last;
+    else if(result!=0&&measured>0&&SafeChoice(measured,area,original,blockers))result=measured;
     if(preferred!=0&&SafeChoice(preferred,area,original,blockers))result=preferred;
     else if(result==0&&known&&last!=0&&DateTime.UtcNow<returnAfter&&SafeChoice(last,area,original,blockers))result=last;
     else if(epoch==generation&&fg==GetForegroundWindow())result=Suggest(area,original,blockers,result,epoch,h);
    }catch{scanMs=5000;}
    earliestRescan=DateTime.UtcNow.AddMilliseconds(Math.Max(220,Math.Min(950,cost.ElapsedMilliseconds*3)));
    completed=epoch;
-   if(epoch==generation&&GetForegroundWindow()==fg)PostMessage(Handle,Msg,(IntPtr)11,(IntPtr)result);
+   if(epoch==generation&&GetForegroundWindow()==fg&&observed==h)PostMessage(Handle,Msg,(IntPtr)11,(IntPtr)result);
    busy=false;PostMessage(Handle,Msg,(IntPtr)12,IntPtr.Zero);
   });
  }
@@ -233,7 +277,7 @@ sealed partial class IslandAssist:NativeWindow {
     case 8:Bluetooth(new Point((short)v,(short)(v>>16)));break;
     case 9:Wave();break;
     case 10:anchorX=(short)v;anchorY=(short)(v>>16);ready=true;generation++;delay.Stop();delay.Start();break;
-    case 11:if(completed==generation && jobWindow==GetForegroundWindow()){if(!CursorInPill()){
+    case 11:if(completed==generation && jobWindow==GetForegroundWindow()&&jobTarget==observed){if(!CursorInPill()){
       Place(v);State(jobState);settledWindow=observed;settledBody=jobBody;
       if(jobKey!=null){if(positions.Count>=256)positions.Clear();positions[jobKey]=v;}
     }else delay.Start();}break;
@@ -265,7 +309,7 @@ sealed partial class IslandAssist:NativeWindow {
   delay.Interval=280;delay.Tick+=delegate{Check();};InitTray();
   alive.Interval=650;alive.Tick+=delegate{uint pid;GetWindowThreadProcessId(host,out pid);if(pid!=hostPid||!IsWindow(host))Application.ExitThread();};alive.Start();
   alive.Tick+=delegate{
-   if(smartLayout&&ready&&!busy&&!closing&&DateTime.UtcNow>=nextScan){
+   if(smartLayout&&ready&&!closing&&DateTime.UtcNow>=nextScan){
     nextScan=DateTime.UtcNow.AddMilliseconds(scanMs);Check();
    }
   };

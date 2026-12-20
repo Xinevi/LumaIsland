@@ -140,7 +140,7 @@ sealed partial class IslandAssist {
  void RememberPosition(string app,int value){
   if(String.IsNullOrEmpty(app)||value<0||value>6)return;
   generation++;Registry.SetValue(Pref,app,value);
-  if(lastApp==app){Place(value);if(value==0)delay.Start();}
+    if(lastApp==app){delay.Stop();delay.Start();}
  }
  void ShowSection(int kind){
   if(kind<0||kind>2)return;
