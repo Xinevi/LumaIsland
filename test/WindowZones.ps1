@@ -33,3 +33,25 @@ foreach($cls in 'tileChild_test','wrapper_random videoWrapper_test','pictureInPi
 }
 if($t.GetMethod('VideoClass',$flags).Invoke($null,@('wrapper_random'))){throw 'False positive'}
 'Discord layout OK'
+# Toolbar controls at the edges leave a safe gap. A central field or video closes it.
+foreach($area in @([Drawing.Rectangle]::new(-1280,-55,1280,976),[Drawing.Rectangle]::new(0,0,1440,852))){
+ $centerRect=[Drawing.Rectangle]::new([int]($area.Left+$area.Width/2-190),$area.Top+30,380,184)
+ $z=$t.GetMethod('WindowZones',$flags).Invoke($null,@($area,$area,1.0,$true,$true))
+ $items=$t.GetMethod('WindowZones',$flags).Invoke($null,@([Drawing.Rectangle]::Empty,$area,1.0,$false,$false))
+ $edge=[Drawing.Rectangle]::new($area.Right-120,$area.Top+10,100,40)
+ $items.controls.Add($edge)
+ $t.GetMethod('RevealCenter',$flags).Invoke($null,@($z,$area,$centerRect,$items))
+ $z.Add($edge)
+ $top=$t.GetMethod('TopCenter',$flags)
+ if($top.Invoke($null,@($area,$centerRect,$z)) -ne 0){throw 'center not restored'}
+ $offset=[Drawing.Rectangle]::new($area.Left+16,$area.Top+12,380,184)
+ if($top.Invoke($null,@($area,$offset,$z)) -ne 2){throw 'center not preferred'}
+ $input=[Drawing.Rectangle]::new($centerRect.Left+60,$centerRect.Top,120,36)
+ $z.Add($input)
+ if($top.Invoke($null,@($area,$centerRect,$z)) -ne -1){throw 'input overlap'}
+ $null=$z.Remove($input)
+ if($top.Invoke($null,@($area,$centerRect,$z)) -ne 0){throw 'center not available after input removed'}
+ $z.ProtectVideo($centerRect)
+ if($top.Invoke($null,@($area,$centerRect,$z)) -ne -1){throw 'stream overlap'}
+ "center priority OK $area"
+}

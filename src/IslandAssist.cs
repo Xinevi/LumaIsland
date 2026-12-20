@@ -72,6 +72,7 @@ sealed partial class IslandAssist:NativeWindow {
  // Keep their geometry separate from ordinary labels even on crowded screens.
  sealed class Obstacles:List<Rectangle>{
   public readonly List<Rectangle> chrome=new List<Rectangle>(),controls=new List<Rectangle>();
+  public Rectangle header;
   public readonly List<Rectangle> video=new List<Rectangle>();
   public void ProtectVideo(Rectangle r){
    if(video.Contains(r))return;
@@ -88,7 +89,8 @@ sealed partial class IslandAssist:NativeWindow {
   if(caption||editor||win.Width>=area.Width*.75&&win.Height>=area.Height*.6){
    zones.Reserve(Rectangle.Intersect(area,Rectangle.FromLTRB(right-(int)(206*scale),top,right,top+(int)(90*scale))));
    if(win.Width>460*scale&&win.Height>300*scale){
-    zones.Reserve(Rectangle.Intersect(area,Rectangle.FromLTRB(win.Left,top,win.Right,top+(int)((editor?100:82)*scale))));
+    zones.header=Rectangle.Intersect(area,Rectangle.FromLTRB(win.Left,top,win.Right,top+(int)((editor?100:82)*scale)));
+    zones.Reserve(zones.header);
    }
   }
   if(editor&&win.Height>430*scale){
@@ -97,6 +99,22 @@ sealed partial class IslandAssist:NativeWindow {
    zones.Reserve(Rectangle.Intersect(area,Rectangle.FromLTRB(win.Left,bottom-(int)(165*scale),win.Right,bottom)));
   }
   return zones;
+ }
+ // Open just the central gap when the UI provider exposes the toolbar.
+ // Keep the conservative full band if the accessibility tree is incomplete.
+ static void RevealCenter(Obstacles zones,Rectangle area,Rectangle original,Obstacles items){
+  var band=zones.header;
+  if(band.IsEmpty||!items.controls.Any(b=>b.IntersectsWith(band)&&b.Height<=band.Height*2))return;
+  var center=Slot(area,original,2);
+  if(!area.Contains(center)||center.Left<=band.Left||center.Right>=band.Right)return;
+  zones.chrome.Remove(band);zones.Remove(band);
+  zones.Reserve(Rectangle.FromLTRB(band.Left,band.Top,center.Left,band.Bottom));
+  zones.Reserve(Rectangle.FromLTRB(center.Right,band.Top,band.Right,band.Bottom));
+ }
+ static int TopCenter(Rectangle area,Rectangle original,List<Rectangle> boxes){
+  if(Math.Abs(original.Left+original.Width/2-(area.Left+area.Width/2))<=1&&
+     original.Top>=area.Top&&original.Top<=area.Top+48&&SafeChoice(0,area,original,boxes))return 0;
+  return SafeChoice(2,area,original,boxes)?2:-1;
  }
  static int Choose(Rectangle area,Rectangle original,List<Rectangle> boxes){
   if(area.Contains(original)&&!boxes.Any(r=>r.IntersectsWith(original)))return 0;
@@ -219,7 +237,12 @@ sealed partial class IslandAssist:NativeWindow {
   var intersection=Rectangle.Intersect(Rectangle.FromLTRB(w.L,w.T,w.R,w.B),area);
   if(intersection.Width<16||intersection.Height<16){
    h=UnderIsland(area);
-   if(h==IntPtr.Zero||!GetWindowRect(h,out w)){State(0);return;}
+   if(h==IntPtr.Zero||!GetWindowRect(h,out w)){
+    generation++;observed=IntPtr.Zero;State(0);
+    int center=TopCenter(area,Origin(),new List<Rectangle>());
+    if(center>=0&&!CursorInPill()&&DateTime.UtcNow>=returnAfter)Place(center);
+    return;
+   }
   }
   observed=h;
   if(fg==jobWindow&&DateTime.UtcNow<earliestRescan){delay.Start();return;}
@@ -239,6 +262,12 @@ sealed partial class IslandAssist:NativeWindow {
   bool editor=name.Equals("Codex",StringComparison.OrdinalIgnoreCase)||name.Equals("ChatGPT",StringComparison.OrdinalIgnoreCase);
   var blockers=WindowZones(win,area,Math.Max(1,GetDpiForWindow(h)/96.0),(GetWindowLong(h,-16)&0xC00000)!=0,editor);
   bool atRisk=!SafeChoice(Math.Max(0,measured),area,original,blockers);
+  // Revalidate a centered island with the actual controls before moving it.
+  if(atRisk&&(measured==0||measured==2)&&!blockers.header.IsEmpty){
+   var current=Slot(area,original,measured);
+   if(Math.Abs(current.Left+current.Width/2-(area.Left+area.Width/2))<=1&&
+      !blockers.chrome.Any(r=>r!=blockers.header&&r.IntersectsWith(current)))atRisk=false;
+  }
   if(atRisk){
    // Do not wait for a slow accessibility provider to uncover system controls.
    int escape=known&&SafeChoice(last,area,original,blockers)?last:
@@ -267,19 +296,25 @@ sealed partial class IslandAssist:NativeWindow {
       }
       return true;
     },IntPtr.Zero);
-    if(tracking||win.IntersectsWith(original)||blockers.Any(b=>b.IntersectsWith(original))){
+    if(tracking||win.IntersectsWith(original)||win.IntersectsWith(Slot(area,original,2))||blockers.Any(b=>b.IntersectsWith(original))){
      var items=ReadBounds(h,name.StartsWith("Discord",StringComparison.OrdinalIgnoreCase));
+     RevealCenter(blockers,area,original,items);
      blockers.video.AddRange(items.video);
      blockers.AddRange(items);blockers.controls.AddRange(items.controls);
     }
     scanMs=(int)Math.Max(1300,Math.Min(6500,cost.ElapsedMilliseconds*12));
     if(cost.ElapsedMilliseconds>900){slowH=h;retry=DateTime.UtcNow.AddSeconds(20);}
-    result=Choose(area,original,blockers);
-    if(known&&result!=0&&SafeChoice(last,area,original,blockers))result=last;
-    else if(result!=0&&measured>0&&SafeChoice(measured,area,original,blockers))result=measured;
+    int center=TopCenter(area,original,blockers);
     if(preferred!=0&&SafeChoice(preferred,area,original,blockers))result=preferred;
-    else if(result==0&&known&&last!=0&&DateTime.UtcNow<returnAfter&&SafeChoice(last,area,original,blockers))result=last;
-    else if(epoch==generation&&fg==GetForegroundWindow())result=Suggest(area,original,blockers,result,epoch,h);
+    else if(center>=0){
+     result=center;
+     if(measured>=0&&measured!=center&&DateTime.UtcNow<returnAfter&&SafeChoice(measured,area,original,blockers))result=measured;
+    }else{
+     result=Choose(area,original,blockers);
+     if(known&&result!=0&&SafeChoice(last,area,original,blockers))result=last;
+     else if(result!=0&&measured>0&&SafeChoice(measured,area,original,blockers))result=measured;
+     if(epoch==generation&&fg==GetForegroundWindow())result=Suggest(area,original,blockers,result,epoch,h);
+    }
    }catch{scanMs=5000;}
    earliestRescan=DateTime.UtcNow.AddMilliseconds(Math.Max(220,Math.Min(950,cost.ElapsedMilliseconds*3)));
    completed=epoch;
@@ -288,9 +323,14 @@ sealed partial class IslandAssist:NativeWindow {
   });
  }
  [DllImport("user32",EntryPoint="GetWindowLongW")]static extern int GetWindowLong(IntPtr h,int index);
+ [DllImport("user32",EntryPoint="WindowFromPoint")]static extern IntPtr HitWindow(Point point);
  bool CursorInPill(){
-  var area=Screen.FromPoint(new Point(anchorX,anchorY)).WorkingArea;
-  return Slot(area,Origin(),Math.Max(0,measured)).Contains(Cursor.Position);
+  // The expanded footprint is much larger than the idle pill. Only pause
+  // repositioning when the pointer actually hits the overlay or its backdrop.
+  IntPtr hit=HitWindow(Cursor.Position);
+  if(hit==host)return true;
+  uint pid;GetWindowThreadProcessId(hit,out pid);
+  return pid==hostPid&&Overlay(hit);
  }
 
  void Place(int n){if(measured!=n){Reply(2,n);measured=n;returnAfter=DateTime.UtcNow.AddMilliseconds(950);}}
