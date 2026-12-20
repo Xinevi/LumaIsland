@@ -11,7 +11,7 @@ function Get-ReleaseObject([string]$kind,[string]$endpoint){
 $project=Get-ReleaseObject 'Project' ''
 if($project.id -ne 1503652073 -or $project.full_name -cne 'Xinevi/LumaIsland'){throw 'Unexpected project'}
 $r=Get-ReleaseObject 'Release' '/releases/latest'
-if($r.tag_name -cne 'v1.0.2' -or $r.draft -or $r.prerelease){throw 'Unexpected version'}
+if($r.tag_name -cne 'v1.0.3' -or $r.draft -or $r.prerelease){throw 'Unexpected version'}
 $file='LumaIsland-Setup.exe'
 $fetch=$t.GetMethod('Fetch',$flags)
 $content=$fetch.Invoke($null,@($r,$file,67108864))

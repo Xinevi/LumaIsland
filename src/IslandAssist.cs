@@ -13,7 +13,7 @@ using A=System.Windows.Automation.AutomationElement;
 using CT=System.Windows.Automation.ControlType;
 using Timer=System.Windows.Forms.Timer;
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
-[assembly:System.Reflection.AssemblyVersion("1.0.2.0")]
+[assembly:System.Reflection.AssemblyVersion("1.0.3.0")]
 sealed partial class IslandAssist:NativeWindow {
  const int Msg=0x8492;
  IntPtr host;
@@ -24,7 +24,11 @@ sealed partial class IslandAssist:NativeWindow {
  volatile bool busy;
  IntPtr slowH;
  DateTime retry;
- int generation;
+ volatile int generation;
+ int jobState,reported=-1;
+ IntPtr settledWindow;
+ string settledBody,jobBody;
+ void State(int value){if(reported!=value){reported=value;Reply(35,value);}}
  int pending;
  delegate void Callback(IntPtr hook,uint ev,IntPtr hwnd,int obj,int child,uint thread,uint tick);
  Callback onEvent;
@@ -78,7 +82,7 @@ sealed partial class IslandAssist:NativeWindow {
   using(req.Activate()){
    foreach(A c in All(root,new OrCondition(Is(CT.Edit),Is(CT.Button),Is(CT.ComboBox),Is(CT.SplitButton)))){
     var b=c.Cached.BoundingRectangle;if(b.IsEmpty||c.Cached.IsOffscreen||b.Width<3||b.Height<3)continue;
-    rects.Add(new Rectangle((int)b.X-4,(int)b.Y-4,(int)b.Width+8,(int)b.Height+8));
+    rects.Add(Rectangle.FromLTRB((int)Math.Floor(b.Left)-6,(int)Math.Floor(b.Top)-6,(int)Math.Ceiling(b.Right)+6,(int)Math.Ceiling(b.Bottom)+6));
    }
   }return rects;
  }
@@ -108,7 +112,7 @@ sealed partial class IslandAssist:NativeWindow {
   if(!ready||h==IntPtr.Zero||h==host)return;
   if(ev==0x800B&&(id!=0||h!=GetForegroundWindow()))return;
   if(ev==0x8005&&h!=GetForegroundWindow())return;
-  if(ev==3){generation++;delay.Stop();}
+  if(ev==3||ev==0x800B){generation++;delay.Stop();}
   if(!delay.Enabled)delay.Start();
  }
  Rectangle Origin(){return new Rectangle(anchorX-fullW/2,anchorY,fullW,fullH);}
@@ -119,18 +123,20 @@ sealed partial class IslandAssist:NativeWindow {
   string name;
   try{using(var p=Process.GetProcessById((int)pid))name=p.ProcessName;}catch{return;}
   if(name=="ShellExperienceHost"||name=="StartMenuExperienceHost"||name=="SearchHost")return;
-  lastApp=name;int epoch=++generation;
-  var saved=Registry.GetValue(Pref,name,0);
-  if(saved is int&&(int)saved>0&&(int)saved<=6){Place((int)saved);return;}
+  int epoch=++generation;
   var area=Screen.FromPoint(new Point(anchorX,anchorY)).WorkingArea;
-  var original=Origin();var key=name+"|"+area+"|"+original;
-  int last;bool known=positions.TryGetValue(key,out last);
   Box w;if(!GetWindowRect(h,out w))return;
   var win=Rectangle.FromLTRB(w.L,w.T,w.R,w.B);
-  if(!win.IntersectsWith(area)){Place(0);return;}
+  // Switching to the other screen must not reset this screen's placement.
+  if(!win.IntersectsWith(area)){State(0);return;}
+  lastApp=name;
+  var saved=Registry.GetValue(Pref,name,0);
+  if(saved is int&&(int)saved>0&&(int)saved<=6){State(0);Place((int)saved);return;}
+  var original=Origin();var key=name+"|"+area+"|"+original;
+  int last;bool known=positions.TryGetValue(key,out last);
   if(h==slowH&&DateTime.UtcNow<retry){Place(last);return;}
   if(CursorInPill()){delay.Start();return;}
-  busy=true;jobWindow=h;jobKey=key;
+  busy=true;jobWindow=h;jobKey=key;jobState=0;jobBody=null;
   ThreadPool.QueueUserWorkItem(delegate{
    int result=last;var cost=Stopwatch.StartNew();
    try{
@@ -149,7 +155,7 @@ sealed partial class IslandAssist:NativeWindow {
     if(win.IntersectsWith(original)||blockers.Any(b=>b.IntersectsWith(original)))blockers.AddRange(Bounds(h));
     if(cost.ElapsedMilliseconds>900){slowH=h;retry=DateTime.UtcNow.AddSeconds(20);}
     result=Choose(area,original,blockers);
-    if(known&&result!=0&&!blockers.Any(b=>Slot(area,original,last).IntersectsWith(b)))result=last;
+    if(known&&result!=0&&SafeChoice(last,area,original,blockers))result=last;
     result=Suggest(area,original,blockers,result,epoch,h);
    }catch{}
    completed=epoch;
@@ -180,18 +186,22 @@ sealed partial class IslandAssist:NativeWindow {
     case 8:Bluetooth(new Point((short)v,(short)(v>>16)));break;
     case 9:Wave();break;
     case 10:anchorX=(short)v;anchorY=(short)(v>>16);ready=true;generation++;delay.Stop();delay.Start();break;
-    case 11:if(completed==generation && jobWindow==GetForegroundWindow()){if(!CursorInPill()){Place(v);if(jobKey!=null)positions[jobKey]=v;}else delay.Start();}break;
+    case 11:if(completed==generation && jobWindow==GetForegroundWindow()){if(!CursorInPill()){
+      Place(v);State(jobState);settledWindow=jobWindow;settledBody=jobBody;
+      if(jobKey!=null){if(positions.Count>=256)positions.Clear();positions[jobKey]=v;}
+    }else delay.Start();}break;
     case 12:if(pending!=0){pending=0;delay.Start();}break;
     case 13:fullW=Math.Max(100,(int)(ushort)v);fullH=Math.Max(44,v>>16);break;
     case 31:ReportPanel();break;
     case 32:
-     smartLayout=v!=0;warned=false;
+     smartLayout=v!=0;warned=false;State(0);settledBody=null;
      lock(layoutCache){layoutCache.Clear();nextLayoutQuery=DateTime.MinValue;}
      if(smartLayout)Note("Gemini получает только схему прямоугольников через Cloudflare. Снимки и текст не передаются.");
      else Note("Работает локальное размещение без сети.");
      generation++;delay.Stop();delay.Start();break;
     case 33:UpdateCheck();break;
-    case 34:if(smartLayout&&!warned){warned=true;Note("Gemini недоступен. Положение выбирается локально.");}break;
+    case 34:if(smartLayout){State(4);if(!warned){warned=true;Note("Gemini недоступен. Положение выбирается локально.");}}break;
+    case 35:if(smartLayout&&generation==v){delay.Stop();delay.Start();}break;
     case 27:ReportPanel();if(v!=0)Note(updateStatus+". Работает установленная версия.");break;
     case 20:SettingsForm();break;
     case 21:OpenKde();break;

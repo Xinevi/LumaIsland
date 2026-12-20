@@ -56,13 +56,25 @@ sealed partial class IslandAssist {
   var body=LayoutBody(area,original,boxes);if(body==null)return local;
   lock(layoutCache){
    int n;
-   if(layoutCache.TryGetValue(body,out n))return SafeChoice(n,area,original,boxes)?n:local;
-   if(DateTime.UtcNow<nextLayoutQuery||Interlocked.Exchange(ref cloudInFlight,1)!=0)return local;
+   jobBody=body;
+   if(layoutCache.TryGetValue(body,out n)){
+    if(!SafeChoice(n,area,original,boxes)){jobState=5;return local;}
+    // A late reply must not move a settled island a second time.
+    if(settledWindow==window&&settledBody==body&&local!=n&&SafeChoice(local,area,original,boxes)){
+     jobState=2;return local;
+    }
+    jobState=3;return n;
+   }
+   if(DateTime.UtcNow<nextLayoutQuery||Interlocked.Exchange(ref cloudInFlight,1)!=0){
+    jobState=cloudInFlight!=0?1:DateTime.UtcNow.AddMinutes(1)<nextLayoutQuery?4:0;
+    return local;
+   }
+   jobState=1;
    nextLayoutQuery=DateTime.UtcNow.AddSeconds(45);
   }
   ThreadPool.QueueUserWorkItem(delegate{
    try{
-    if(!smartLayout||closing||generation!=epoch||GetForegroundWindow()!=window)return;
+    if(!smartLayout||closing)return;
     int n=AskLayout(body);
     if(!smartLayout||closing)return;
     if(n<0)throw new InvalidOperationException();
@@ -75,7 +87,7 @@ sealed partial class IslandAssist {
     if(web!=null&&web.Response!=null)web.Response.Close();
     lock(layoutCache)nextLayoutQuery=DateTime.UtcNow.AddMinutes(5);
     if(!closing&&smartLayout)PostMessage(Handle,Msg,(IntPtr)34,IntPtr.Zero);
-   }finally{Interlocked.Exchange(ref cloudInFlight,0);}
+   }finally{Interlocked.Exchange(ref cloudInFlight,0);if(!closing)PostMessage(Handle,Msg,(IntPtr)35,(IntPtr)generation);}
   });
   return local;
  }

@@ -9,7 +9,7 @@ using System.Web.Script.Serialization;
 using System.Text.RegularExpressions;
 using System.Globalization;
 using System.Text;
-[assembly:System.Reflection.AssemblyVersion("1.0.2.0")]
+[assembly:System.Reflection.AssemblyVersion("1.0.3.0")]
 class Meter: Form {
  WebView2 web=new WebView2();
  static string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"LumaIsland","Meter");

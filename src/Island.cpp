@@ -10949,9 +10949,15 @@ void RouteFullscreen(HWND hwnd){
     static HWND last{};
     auto home=GetAnchorMonitorFor(CurrentSettings()->targetMonitor);
     HWND fg=GetForegroundWindow();
-    if(IsForegroundFullscreen(hwnd,home,fg))last=fg;
-    else if(!last||IsIconic(last)||!IsForegroundFullscreen(hwnd,home,last)||
-        (fg&&fg!=hwnd&&MonitorFromWindow(fg,MONITOR_DEFAULTTONULL)==home))last=nullptr;
+    static ULONGLONG homeSince=0;
+    if(IsForegroundFullscreen(hwnd,home,fg)){last=fg;homeSince=0;}
+    else if(!last||!IsWindowVisible(last)||IsIconic(last)||!IsForegroundFullscreen(hwnd,home,last)){last=nullptr;homeSince=0;}
+    else if(
+        (fg&&fg!=hwnd&&MonitorFromWindow(fg,MONITOR_DEFAULTTONULL)==home)){
+          auto t=GetTickCount64();
+          if(!homeSince)homeSince=t;
+          if(t-homeSince>=750){last=nullptr;homeSince=0;}
+    }else homeSince=0;
     HMONITOR alt=nullptr;
     if(last){
         MonitorEnumData data;
@@ -12377,6 +12383,45 @@ inline bool UsesFixedStage(const Settings&) {
     return true;
 }
 
+// Both hit testing and composition sample the same trajectory on the UI thread.
+namespace Glide {
+ bool active=false,initialized=false;
+ POINT previous{},offset{};
+ RECT work{};
+ int slot=-1;
+ double start=0,duration=0,first=0,last=0,worst=0;
+ int frames=0;
+ void apply(StageLayout& stage, RECT area, int target){
+   double now=NowSeconds();
+   if(initialized && (target!=slot || !EqualRect(&area,&work))){
+     offset={previous.x-stage.origin.x,previous.y-stage.origin.y};
+     double distance=std::hypot(double(offset.x),double(offset.y));
+     start=now;duration=std::clamp(.24+distance*.00022,.25,.54);
+     active=distance>2;frames=0;worst=0;
+   }
+   if(active){
+     double t=std::clamp((now-start)/duration,0.,1.);
+     double a=1.-t*t*(3.-2.*t);
+     stage.origin.x+=std::lround(offset.x*a);
+     stage.origin.y+=std::lround(offset.y*a);
+     if(t>=1.){active=false;g_forceFullPaint=true;g_contentDirty=true;}
+   }
+   previous=stage.origin;initialized=true;work=area;slot=target;
+ }
+ void sample(HWND hwnd,double now){
+   if(!active && !frames)return;
+   if(!frames)first=now;else worst=std::max(worst,now-last);
+   ++frames;last=now;
+   if(!active){
+     if(now>first){
+       SetPropW(hwnd,L"GlideFPS100",(HANDLE)(uintptr_t)std::lround((frames-1)*100/(now-first)));
+       SetPropW(hwnd,L"GlideWorstUS",(HANDLE)(uintptr_t)std::lround(worst*1e6));
+       SetPropW(hwnd,L"GlideFrames",(HANDLE)(uintptr_t)frames);
+     }
+     frames=0;
+   }
+ }
+}
 void SmartStage(StageLayout& s,float w,float h){
  static DWORD stamp=0;static int prevX=INT_MIN,prevY=INT_MIN,prevW=-1;static HWND lastHelper=nullptr;
  const auto cfg=CurrentSettings();const int fullW=int(380*cfg->sizeScale),fullH=int(184*cfg->sizeScale);
@@ -12393,11 +12438,18 @@ void SmartStage(StageLayout& s,float w,float h){
  }
 
  int pos=Assist::slot.load()-1;
- if(pos<0||pos>5||w<1||h<1||g_gameMonitor.load())return;
+ if(w<1||h<1){Glide::initialized=Glide::active=false;Glide::frames=0;return;}
  RECT r=GetAnchorWorkRect();
+ if(pos>=0&&pos<=5){
  int x=pos%3==0?r.left+16:pos%3==1?(r.left+r.right-int(w))/2:r.right-int(w)-16;
  s.origin.x=x-int(s.pillLeft);
  s.origin.y=(pos<3?r.top+12:r.bottom-int(h)-12)-int(s.pillTop);
+ }
+    // Clamp the visible pill, not the oversized transparent backing surface.
+    const int px=int(s.pillLeft),py=int(s.pillTop);
+    s.origin.x=std::clamp<LONG>(s.origin.x,r.left-px,std::max<LONG>(r.left,r.right-int(std::ceil(w)))-px);
+    s.origin.y=std::clamp<LONG>(s.origin.y,r.top-py,std::max<LONG>(r.top,r.bottom-int(std::ceil(h)))-py);
+ Glide::apply(s,r,pos);
 }
 StageLayout ComputeStageLayout(const Settings& settings, float pillW, float pillH) {
     StageLayout s;
@@ -12451,10 +12503,6 @@ StageLayout ComputeStageLayout(const Settings& settings, float pillW, float pill
         s.pillTop = flushTop ? 0.0f : kRenderPadY;
     }
     SmartStage(s,pillW,pillH);
-    // Clamp the visible pill, not the oversized transparent backing surface.
-    const int px=int(s.pillLeft),py=int(s.pillTop);
-    s.origin.x=std::clamp<LONG>(s.origin.x,work.left-px,std::max<LONG>(work.left,work.right-int(std::ceil(pillW)))-px);
-    s.origin.y=std::clamp<LONG>(s.origin.y,work.top-py,std::max<LONG>(work.top,work.bottom-int(std::ceil(pillH)))-py);
     return s;
 }
 
@@ -15529,7 +15577,7 @@ namespace Panel {
  auto read(){return std::atomic_load(&current);}
  // All navigation and menu generation runs on the message thread.
  std::vector<int> path,history;
- int page=0,kind=3,slot=-1,status=0;
+ int page=0,kind=3,slot=-1,status=0,aiState=0;
  void publish(std::shared_ptr<const View> v){std::atomic_store(&current,std::move(v));g_contentDirty=true;g_forceFullPaint=true;}
  void rebuild(HMENU root,WORD gen){
     auto v=std::make_shared<View>();v->gen=gen;v->title=kind==4?L"Виджеты":L"Настройки";
@@ -15551,10 +15599,10 @@ namespace Panel {
     }
     if(path.empty()&&kind==3){
         bool ai=Wh_GetIntValue(L"LayoutAI",0)!=0;
-        v->rows.insert(v->rows.begin(),{ai?L"ИИ · Gemini включён":L"ИИ · отправлять схему в Gemini", -2, ai?8:0});
+        v->rows.insert(v->rows.begin(),{ai?(aiState==1?L"Gemini · запрос…":aiState==2?L"Gemini · ответ в кэше":aiState==3?L"Gemini · применено":aiState==4?L"Gemini · нет связи":aiState==5?L"Gemini · выбор отклонён":L"Gemini · локально"):L"ИИ · отправлять схему в Gemini", -2, ai?8:0});
         v->rows.push_back({L"Вернуть Unbounded и Liquid Glass",-5,0});
         v->rows.push_back({L"Телефоны · KDE Connect",-3,0});
-        v->rows.push_back({status==1?L"Проверяем обновления…":status==2?L"Версия актуальна · 1.0.2":status==3?L"Ошибка обновления · повторить":L"Проверить обновления",-4,status==1?4:0});
+        v->rows.push_back({status==1?L"Проверяем обновления…":status==2?L"Версия актуальна · 1.0.3":status==3?L"Ошибка обновления · повторить":L"Проверить обновления",-4,status==1?4:0});
     }
     v->pages=std::max(1,int(v->rows.size()+3)/4);
     v->page=page=std::clamp(page,0,v->pages-1);
@@ -23510,7 +23558,7 @@ private:
             if(hwnd_){
              static double begin=0,last=0;static int n=0,drops=0;
              double tick=NowSeconds();
-             if(tick-last>.30 || begin<=0){begin=tick;n=drops=0;}
+             Glide::sample(hwnd_,tick); if(tick-last>.30 || begin<=0){begin=tick;n=drops=0;}
              else{++n;if(tick-last>.020)++drops;}
              last=tick;
                if(tick-begin>=2)SetPropW(hwnd_,L"IslandTab",(HANDLE)(uintptr_t)(1+g_idleTab.load()));
@@ -27678,7 +27726,7 @@ private:
                 }
             }
           }else{
-          title(L"Настройки",L"Luma Island  ·  1.0.2");
+          title(L"Настройки",L"Luma Island  ·  1.0.3");
           const wchar_t* labels[]={L"Управление  ›",L"Все параметры  ›",autoMeter?L"Замер · 10 мин":L"Замер · вручную",L"Звук · Skydive",L"Виджеты",L"KDE Connect"};
           for(int i=0;i<6;i++){
               float x=i%2?191:22,y=40+(i/2)*43.f;
@@ -36113,7 +36161,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             return 0;
 
         case Assist::msg:
-            if(wParam==31){Panel::slot=int(lParam)-1;if(Panel::read())Panel::refresh();return 0;}
+            if(wParam==35){Panel::aiState=int(lParam);SetPropW(hwnd,L"LayoutState",(HANDLE)(lParam+1));if(Panel::read())Panel::refresh();return 0;} if(wParam==31){Panel::slot=int(lParam)-1;if(Panel::read())Panel::refresh();return 0;}
             if(wParam==33){Panel::status=int(lParam);if(Panel::read())Panel::refresh();return 0;}
             if(wParam==30){if(PlayerLaunch::openMask.exchange(int(lParam))!=int(lParam))g_contentDirty=true;return 0;}
             if(wParam==24&&((lParam&3)==1||(lParam&3)==2)){
@@ -37573,9 +37621,9 @@ DWORD WINAPI RenderThreadProc(void*) {
             hover = true;
         }
 
-        bool needsRender = false;
+        bool needsRender = Glide::active || g_forceFullPaint.load();
 
-        if (!hover && g_clickExpanded.load()) {
+        if(Glide::active)hover=false; if (!hover && g_clickExpanded.load()) {
             g_clickExpanded = false;
             needsRender = true;
         }
@@ -38329,7 +38377,7 @@ DWORD WINAPI RenderThreadProc(void*) {
             targetFps = std::min(60,s_cachedRate);
         }
         targetFps = ClampInt(targetFps, 30, 1000);
-        double targetFrameMs = 1000.0 / static_cast<double>(targetFps);
+        double targetFrameMs = Glide::active ? 1000./60. : 1000.0 / static_cast<double>(targetFps);
 
         // Structural animation -- the springs resizing or nudging the island -- is
         // what benefits from a high Target FPS. Continuous content does not, so once
@@ -38338,7 +38386,7 @@ DWORD WINAPI RenderThreadProc(void*) {
         //
         // std::max, not a plain assignment: a user who deliberately set Target FPS
         // to 40 should keep 40 rather than being pushed up to 60.
-        const bool springsAnimating =
+        const bool springsAnimating = Glide::active ||
             std::fabs(widthSpring.value - widthSpring.target) > 0.5f ||
             std::fabs(heightSpring.value - heightSpring.target) > 0.5f ||
             std::fabs(widthSpring.velocity) > 0.5f ||

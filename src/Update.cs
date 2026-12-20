@@ -14,7 +14,7 @@ sealed partial class IslandAssist {
  const string Api="https://api.github.com/repos/Xinevi/LumaIsland";
  const string Asset="LumaIsland-Setup.exe";
  const string Downloads="https://github.com/Xinevi/LumaIsland/releases/download/";
- const string Current="1.0.2";
+ const string Current="1.0.3";
  public class Project {public long id{get;set;} public string full_name{get;set;}}
  public class Release {public long id{get;set;} public string tag_name{get;set;} public bool draft{get;set;} public bool prerelease{get;set;} public FileAsset[] assets{get;set;}}
  public class FileAsset {public string name{get;set;} public string digest{get;set;} public string browser_download_url{get;set;} public long size{get;set;}}
