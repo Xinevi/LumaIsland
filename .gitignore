@@ -1,0 +1,10 @@
+/out/
+*.exe
+*.dll
+*.pdb
+*.sig
+*.key
+*.pfx
+*.pem
+.vs/
+

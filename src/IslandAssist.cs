@@ -1,0 +1,319 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Diagnostics;
+using System.Threading;
+using System.Windows.Forms;
+using System.Windows.Automation;
+using System.Linq;
+using System.Drawing;
+using System.IO;
+using Microsoft.Win32;
+using A=System.Windows.Automation.AutomationElement;
+using CT=System.Windows.Automation.ControlType;
+using Timer=System.Windows.Forms.Timer;
+[assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
+[assembly:System.Reflection.AssemblyVersion("1.0.0.0")]
+sealed partial class IslandAssist:NativeWindow {
+ const int Msg=0x8492;
+ IntPtr host;
+ uint hostPid;
+ string lastApp="";
+ int anchorX,anchorY,measured=-1;
+ bool ready;
+ volatile bool busy;
+ IntPtr slowH;
+ DateTime retry;
+ int generation;
+ int pending;
+ delegate void Callback(IntPtr hook,uint ev,IntPtr hwnd,int obj,int child,uint thread,uint tick);
+ Callback onEvent;
+ List<IntPtr> hooks=new List<IntPtr>();
+ Timer delay=new Timer(), alive=new Timer();
+ [DllImport("user32")]static extern IntPtr SetWinEventHook(uint first,uint last,IntPtr module,Callback fn,uint pid,uint tid,uint flags);
+ [DllImport("user32")]static extern bool UnhookWinEvent(IntPtr hook);
+ [DllImport("user32")]static extern IntPtr GetForegroundWindow();
+ [DllImport("user32")]static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
+ [DllImport("user32")]static extern bool IsWindow(IntPtr hwnd);
+ [DllImport("user32")]static extern bool IsIconic(IntPtr hwnd);
+ [DllImport("user32")]static extern bool SetForegroundWindow(IntPtr hwnd);
+ [DllImport("user32")]static extern bool ShowWindowAsync(IntPtr hwnd,int cmd);
+ [DllImport("user32")]static extern bool PostMessage(IntPtr hwnd,int msg,IntPtr w,IntPtr l);
+ [DllImport("user32")]static extern bool SetProcessDpiAwarenessContext(IntPtr c);
+ [DllImport("user32")]static extern bool GetWindowRect(IntPtr hwnd,out Box rect);
+ [StructLayout(LayoutKind.Sequential)]struct Box{public int L,T,R,B;}
+ [DllImport("nvml.dll")]static extern int nvmlInit_v2();
+ [DllImport("nvml.dll")]static extern int nvmlDeviceGetHandleByIndex_v2(uint i,out IntPtr d);
+ [DllImport("nvml.dll")]static extern int nvmlDeviceGetTemperature(IntPtr d,uint t,out uint v);
+ [DllImport("nvml.dll")]static extern int nvmlShutdown();
+ [DllImport("kernel32")]static extern bool SetDefaultDllDirectories(uint flags);
+ static IntPtr gpu;
+ static bool init;
+ static int Temp(){
+  try{
+   if(!init){if(nvmlInit_v2()!=0)return -1;init=true;}
+   if(gpu==IntPtr.Zero && nvmlDeviceGetHandleByIndex_v2(0,out gpu)!=0)return -1;
+   uint t; if(nvmlDeviceGetTemperature(gpu,0,out t)==0&&t<130)return (int)t;
+  }catch{}return -1;
+ }
+ static PropertyCondition Is(CT t){return new PropertyCondition(A.ControlTypeProperty,t);}
+ static A[] All(A root,Condition c){return root.FindAll(TreeScope.Descendants,c).Cast<A>().ToArray();}
+ static bool Invoke(A a){object o;if(a!=null&&a.Current.IsEnabled&&a.TryGetCurrentPattern(TogglePattern.Pattern,out o)){((TogglePattern)o).Toggle();return true;}if(a!=null&&a.Current.IsEnabled&&a.TryGetCurrentPattern(InvokePattern.Pattern,out o)){((InvokePattern)o).Invoke();return true;}return false;}
+ static int Choose(Rectangle area,Rectangle original,List<Rectangle> boxes){
+  if(!boxes.Any(r=>r.IntersectsWith(original)))return 0;
+  int best=0;double min=double.MaxValue;
+  for(int i=0;i<6;i++){
+   int x=i%3==0?area.Left+16:i%3==1?area.Left+(area.Width-original.Width)/2:area.Right-original.Width-16;
+   Rectangle q=new Rectangle(x,i<3?area.Top+12:area.Bottom-original.Height-12,original.Width,original.Height);
+   double score=(Math.Abs(x-original.Left)+Math.Abs(q.Top-original.Top))*.001;
+   foreach(Rectangle r in boxes){var a=Rectangle.Intersect(q,r);score+=a.Width*a.Height;}
+   if(score<min){min=score;best=i+1;}
+  }return best;
+ }
+ static List<Rectangle> Bounds(IntPtr h){
+  var rects=new List<Rectangle>();
+  var req=new CacheRequest();req.Add(A.BoundingRectangleProperty);req.Add(A.IsOffscreenProperty);
+  req.AutomationElementMode=AutomationElementMode.None;
+  var root=A.FromHandle(h);
+  using(req.Activate()){
+   foreach(A c in All(root,new OrCondition(Is(CT.Edit),Is(CT.Button),Is(CT.ComboBox),Is(CT.SplitButton)))){
+    var b=c.Cached.BoundingRectangle;if(b.IsEmpty||c.Cached.IsOffscreen||b.Width<3||b.Height<3)continue;
+    rects.Add(new Rectangle((int)b.X-4,(int)b.Y-4,(int)b.Width+8,(int)b.Height+8));
+   }
+  }return rects;
+ }
+ const string Pref=@"HKEY_CURRENT_USER\Software\LumaIsland\Positions";
+ void Reply(int op,int n){PostMessage(host,Msg,(IntPtr)op,(IntPtr)n);}
+ int fullW=380,fullH=184,completed;
+ IntPtr jobWindow;
+ string jobKey;
+ readonly Dictionary<string,int> positions=new Dictionary<string,int>();
+ [DllImport("user32")]static extern bool IsWindowVisible(IntPtr h);
+ delegate bool EnumFn(IntPtr h,IntPtr data);
+ [DllImport("user32")]static extern bool EnumWindows(EnumFn f,IntPtr data);
+ [DllImport("user32")]static extern IntPtr GetWindow(IntPtr h,uint cmd);
+ [DllImport("dwmapi")]static extern int DwmGetWindowAttribute(IntPtr h,int code,out int val,int size);
+ static bool Overlay(IntPtr h){
+   var c=new System.Text.StringBuilder(128);GetClassName(h,c,c.Capacity);
+   string cls=c.ToString();return cls=="DynamicIslandBackdrop"||cls=="Windhawk.DynamicIslandForWindows"||cls=="LumaIsland.Overlay"||cls=="Shell_TrayWnd"||cls=="Shell_SecondaryTrayWnd"||cls=="tooltips_class32";
+ }
+ [DllImport("user32",CharSet=CharSet.Unicode)]static extern int GetClassName(IntPtr h,System.Text.StringBuilder name,int max);
+ static Rectangle Slot(Rectangle area,Rectangle origin,int n){
+  if(n==0)return origin;
+  int i=n-1;
+  return new Rectangle(i%3==0?area.Left+16:i%3==1?area.Left+(area.Width-origin.Width)/2:area.Right-origin.Width-16,
+    i<3?area.Top+12:area.Bottom-origin.Height-12,origin.Width,origin.Height);
+ }
+ void Watch(IntPtr hook,uint ev,IntPtr h,int id,int child,uint thread,uint tick){
+  if(!ready||h==IntPtr.Zero||h==host)return;
+  if(ev==0x800B&&(id!=0||h!=GetForegroundWindow()))return;
+  if(ev==0x8005&&h!=GetForegroundWindow())return;
+  if(ev==3){generation++;delay.Stop();}
+  if(!delay.Enabled)delay.Start();
+ }
+ Rectangle Origin(){return new Rectangle(anchorX-fullW/2,anchorY,fullW,fullH);}
+ void Check(){
+  delay.Stop();if(busy){pending=1;return;}
+  IntPtr h=GetForegroundWindow();uint pid;GetWindowThreadProcessId(h,out pid);
+  if(pid==0||pid==hostPid||pid==Process.GetCurrentProcess().Id||IsIconic(h)||Overlay(h))return;
+  string name;
+  try{using(var p=Process.GetProcessById((int)pid))name=p.ProcessName;}catch{return;}
+  if(name=="ShellExperienceHost"||name=="StartMenuExperienceHost"||name=="SearchHost")return;
+  lastApp=name;int epoch=++generation;
+  var saved=Registry.GetValue(Pref,name,0);
+  if(saved is int&&(int)saved>0&&(int)saved<=6){Place((int)saved);return;}
+  var area=Screen.FromPoint(new Point(anchorX,anchorY)).WorkingArea;
+  var original=Origin();var key=name+"|"+area+"|"+original;
+  int last;bool known=positions.TryGetValue(key,out last);
+  Box w;if(!GetWindowRect(h,out w))return;
+  var win=Rectangle.FromLTRB(w.L,w.T,w.R,w.B);
+  if(!win.IntersectsWith(area)){Place(0);return;}
+  if(h==slowH&&DateTime.UtcNow<retry){Place(last);return;}
+  if(CursorInPill()){delay.Start();return;}
+  busy=true;jobWindow=h;jobKey=key;
+  ThreadPool.QueueUserWorkItem(delegate{
+   int result=last;var cost=Stopwatch.StartNew();
+   try{
+    var blockers=new List<Rectangle>();
+    // Owned palettes and small topmost windows can obscure either candidate.
+    EnumWindows(delegate(IntPtr q,IntPtr unused){
+      Box b;uint owner;GetWindowThreadProcessId(q,out owner);int cloaked;
+      if(q!=h&&q!=host&&owner!=hostPid&&IsWindowVisible(q)&&!IsIconic(q)&&
+         (GetWindow(q,4)==h||(GetWindowLong(q,-20)&8)!=0)&&
+         DwmGetWindowAttribute(q,14,out cloaked,4)==0&&cloaked==0&&GetWindowRect(q,out b)&&!Overlay(q)){
+         var r=Rectangle.FromLTRB(b.L,b.T,b.R,b.B);
+         if(r.Width>=65&&r.Height>=30&&r.Width*r.Height<area.Width*area.Height*.7&&area.IntersectsWith(r))blockers.Add(r);
+      }
+      return true;
+    },IntPtr.Zero);
+    if(win.IntersectsWith(original)||blockers.Any(b=>b.IntersectsWith(original)))blockers.AddRange(Bounds(h));
+    if(cost.ElapsedMilliseconds>900){slowH=h;retry=DateTime.UtcNow.AddSeconds(20);}
+    result=Choose(area,original,blockers);
+    if(known&&result!=0&&!blockers.Any(b=>Slot(area,original,last).IntersectsWith(b)))result=last;
+   }catch{}
+   completed=epoch;
+   if(epoch==generation&&GetForegroundWindow()==h)PostMessage(Handle,Msg,(IntPtr)11,(IntPtr)result);
+   busy=false;PostMessage(Handle,Msg,(IntPtr)12,IntPtr.Zero);
+  });
+ }
+ [DllImport("user32",EntryPoint="GetWindowLongW")]static extern int GetWindowLong(IntPtr h,int index);
+ bool CursorInPill(){
+  var area=Screen.FromPoint(new Point(anchorX,anchorY)).WorkingArea;
+  return Slot(area,Origin(),Math.Max(0,measured)).Contains(Cursor.Position);
+ }
+
+ void Place(int n){if(measured!=n){Reply(2,n);measured=n;}}
+ protected override void WndProc(ref Message m){
+  if(m.Msg==0x004A){ReceiveMenu(ref m);return;}
+  if(m.Msg!=Msg){base.WndProc(ref m);return;}
+  int v=unchecked((int)m.LParam.ToInt64());
+  try{switch(m.WParam.ToInt32()){
+    case 1:ReadTemps();break;
+    case 2:RememberPosition(lastApp,v);break;
+    case 25:ShowSection(v);break;
+    case 26:
+     if(v<0){Note("Нет свободной клавиши. Распознавание доступно в меню «Инструменты».");break;}
+     var combo=((v&2048)!=0?"Win + ":"")+((v&512)!=0?"Ctrl + ":"")+((v&256)!=0?"Alt + ":"")+((v&1024)!=0?"Shift + ":"")+(char)(v&255);
+     Note("Сочетание занято. Для распознавания музыки "+((v&65536)!=0?"на этот сеанс ":"")+"выбрано "+combo+".");
+     break;
+    case 8:Bluetooth(new Point((short)v,(short)(v>>16)));break;
+    case 9:Wave();break;
+    case 10:anchorX=(short)v;anchorY=(short)(v>>16);ready=true;generation++;delay.Stop();delay.Start();break;
+    case 11:if(completed==generation && jobWindow==GetForegroundWindow()){if(!CursorInPill()){Place(v);if(jobKey!=null)positions[jobKey]=v;}else delay.Start();}break;
+    case 12:if(pending!=0){pending=0;delay.Start();}break;
+    case 13:fullW=Math.Max(100,(int)(ushort)v);fullH=Math.Max(44,v>>16);break;
+    case 27:if(v!=0)Note(updateStatus+". Работает установленная версия.");break;
+    case 20:SettingsForm();break;
+    case 21:OpenKde();break;
+    case 22:case 23:Launch(m.WParam.ToInt32()==22?2:1,v);break;
+    case 24:Note("Плеер не открыл медиасеанс. Включите трек в самом приложении.");break;
+  }}catch{}
+ }
+ IslandAssist(IntPtr h){
+  host=h;GetWindowThreadProcessId(host,out hostPid);
+  CreateHandle(new CreateParams{Caption="Island Assist",Parent=(IntPtr)(-3)});
+  delay.Interval=380;delay.Tick+=delegate{Check();};InitTray();
+  alive.Interval=650;alive.Tick+=delegate{uint pid;GetWindowThreadProcessId(host,out pid);if(pid!=hostPid||!IsWindow(host))Application.ExitThread();};alive.Start();
+  onEvent=Watch;
+  foreach(uint ev in new uint[]{3,11,0x8005,0x800B,0x12})hooks.Add(SetWinEventHook(ev,ev,IntPtr.Zero,onEvent,0,0,2));
+  Reply(0,Handle.ToInt32());
+ }
+ static IntPtr Find(string name){
+  foreach(var p in Process.GetProcessesByName(name))using(p){if(p.MainWindowHandle!=IntPtr.Zero)return p.MainWindowHandle;}return IntPtr.Zero;
+ }
+ static void Front(IntPtr h){if(IsIconic(h))ShowWindowAsync(h,9);SetForegroundWindow(h);}
+ static void Menu(List<KeyValuePair<string,Action>> items,Point? point=null){
+  var menu=Popup();menu.ShowImageMargin=false;
+  foreach(var item in items){var action=item.Value;var entry=menu.Items.Add(item.Key);entry.Enabled=action!=null;entry.Click+=delegate{try{action();}catch{}};}
+  DisplayPopup(menu,point??Cursor.Position);
+ }
+ static void Add(List<KeyValuePair<string,Action>> m,string s,Action a){m.Add(new KeyValuePair<string,Action>(s,a));}
+ [StructLayout(LayoutKind.Sequential)]struct Search{public int size,auth,remember,unknown,connected,inquiry;public byte timeout;public IntPtr radio;}
+ [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]struct Device{
+  public int size;public ulong address;public uint cls;public int connected,remembered,auth;
+  [MarshalAs(UnmanagedType.ByValArray,SizeConst=16)]public ushort[] times;
+  [MarshalAs(UnmanagedType.ByValTStr,SizeConst=248)]public string name;
+ }
+ [DllImport("bthprops.cpl")]static extern IntPtr BluetoothFindFirstDevice(ref Search search,ref Device d);
+ [DllImport("bthprops.cpl")]static extern bool BluetoothFindNextDevice(IntPtr find,ref Device d);
+ [DllImport("bthprops.cpl")]static extern bool BluetoothFindDeviceClose(IntPtr find);
+ static Dictionary<string,bool> Devices(){
+  var list=new Dictionary<string,bool>();
+  var s=new Search{size=Marshal.SizeOf(typeof(Search)),auth=1,remember=1,connected=1};
+  var d=new Device{size=Marshal.SizeOf(typeof(Device))};
+  IntPtr f=BluetoothFindFirstDevice(ref s,ref d);
+  if(f!=IntPtr.Zero)try{do{if(!String.IsNullOrEmpty(d.name))list[d.name]=d.connected!=0;}while(BluetoothFindNextDevice(f,ref d));}finally{BluetoothFindDeviceClose(f);}
+  return list;
+ }
+ static void Bluetooth(Point p){
+  var list=new List<KeyValuePair<string,Action>>();
+  foreach(var q in Devices()){
+    var name=q.Key;bool connected=q.Value;
+    Add(list,(connected?"Отключить · ":"Подключить · ")+name,delegate{Process.Start("ms-settings:bluetooth");ThreadPool.QueueUserWorkItem(delegate{try{ToggleDevice(name,connected);}catch{}});});
+  }
+  Add(list,"Все устройства Bluetooth ↗",delegate{Process.Start("ms-settings:bluetooth");});Menu(list,p);
+ }
+ static void ToggleDevice(string name,bool disconnect){
+  for(int i=0;i<8;i++){
+   Thread.Sleep(550);var h=GetForegroundWindow();uint pid;GetWindowThreadProcessId(h,out pid);
+   using(var p=Process.GetProcessById((int)pid))if(p.ProcessName!="SystemSettings"&&p.ProcessName!="ApplicationFrameHost")continue;
+   var root=A.FromHandle(h);
+   var match=All(root,new PropertyCondition(A.NameProperty,name));
+   if(match.Length!=1)continue;
+   var item=match[0];
+   for(int depth=0;depth<4&&item!=null;depth++){
+    var box=item.Current.BoundingRectangle;
+    if(box.Height>210||item.Current.ControlType==CT.Window)break;
+    var candidates=All(item,Is(CT.Button));
+    var direct=candidates.SingleOrDefault(c=>ActionName(c.Current.Name,disconnect));
+    if(direct!=null && GetForegroundWindow()==h){Invoke(direct);return;}
+    var more=candidates.SingleOrDefault(c=>c.Current.Name.StartsWith("Дополнительные параметры")||c.Current.Name.StartsWith("More options"));
+    if(more!=null&&GetForegroundWindow()==h&&Invoke(more)){
+     Thread.Sleep(400);
+     if(GetForegroundWindow()!=h)return;
+     var cmd=All(root,Is(CT.MenuItem)).SingleOrDefault(c=>ActionName(c.Current.Name,disconnect)&&!c.Current.IsOffscreen);
+     if(cmd!=null)Invoke(cmd);return;
+    }
+    item=TreeWalker.ControlViewWalker.GetParent(item);
+   }
+  }
+ }
+ static bool ActionName(string n,bool off){return off?(n=="Отключить"||n=="Disconnect"||n=="Отсоединить"):(n=="Подключить"||n=="Connect");}
+ static A[] WButtons(IntPtr hwnd){var root=A.FromHandle(hwnd);var c=new CacheRequest();c.Add(A.AutomationIdProperty);c.Add(A.NameProperty);c.Add(A.BoundingRectangleProperty);c.Add(A.IsOffscreenProperty);using(c.Activate())return All(root,Is(CT.Button));}
+ static A FindMute(A[] buttons,string name){
+   var col=buttons.SingleOrDefault(c=>c.Cached.AutomationId=="EditIconButton"&&
+    (c.Cached.Name=="Отредактировать микс «Aux Mix»"||c.Cached.Name=="Edit mix “Aux Mix”"));
+   var row=buttons.SingleOrDefault(c=>c.Cached.AutomationId=="ChannelButton"&&
+    (c.Cached.Name=="Отредактировать канал «"+name+"»"||c.Cached.Name=="Edit channel “"+name+"”"));
+   if(row==null||col==null)return null;
+   var box=row.Cached.BoundingRectangle;var header=col.Cached.BoundingRectangle;
+   if(box.IsEmpty||header.IsEmpty)return null;
+   var other=buttons.Where(c=>c.Cached.AutomationId=="EditIconButton"&&c.Cached.Name.Contains("микс")).Select(c=>c.Cached.BoundingRectangle.X).Where(x=>x>header.X).DefaultIfEmpty(header.X+258).Min();
+   return buttons.SingleOrDefault(c=>{
+     var b=c.Cached.BoundingRectangle;
+     return c.Cached.AutomationId==""&&new[]{"Заглушить","Включить звук","Отменить заглушение","Снять заглушение","Mute","Unmute"}.Contains(c.Cached.Name) && b.Width>25&&b.Width<40&&
+      b.X>=header.X-5&&b.X<other-5&&Math.Abs((b.Y+b.Height/2)-(box.Y+box.Height/2))<=6;
+   });
+ }
+ static void Wave(){
+   var h=Find("Elgato.WaveLink");
+   var list=new List<KeyValuePair<string,Action>>();
+   if(h!=IntPtr.Zero)try{
+    var buttons=WButtons(h);
+    foreach(var input in new[]{"Браузер","Browser","Chrome","Microsoft Edge","Голосовой чат","Aux 1","Aux 2","Discord","Telegram","WhatsApp"}){
+      var c=FindMute(buttons,input);if(c==null)continue;
+      string before=c.Cached.Name;
+      var label=(before=="Заглушить"||before=="Mute"?"Выключить":"Включить")+" · "+input;
+      Add(list,label,delegate{
+        var current=FindMute(WButtons(h),input);
+        if(current!=null&&current.Cached.Name==before)Invoke(current);
+      });
+    }
+   }catch{}
+   if(list.Count==0)Add(list,"Нет отдельных каналов в Aux Mix",null);
+   if(h!=IntPtr.Zero)Add(list,"Открыть Wave Link ↗",delegate{Front(h);});else Add(list,"Запустите Wave Link и настройте Aux Mix",null);
+   Menu(list);
+ }
+ [STAThread]static void Main(string[] args){
+  SetProcessDpiAwarenessContext((IntPtr)(-4));SetDefaultDllDirectories(0x800);Application.EnableVisualStyles();
+  if(args.Length==0)return;
+  if(args.Length==2&&args[0]=="verify"){Environment.ExitCode=VerifyFile(args[1]);return;}
+  if(args[0]=="check"){Console.SetOut(new StreamWriter(Console.OpenStandardOutput(),new System.Text.UTF8Encoding(false)){AutoFlush=true});
+   Console.WriteLine("GPU "+Temp()+" C, paired "+Devices().Count);
+   foreach(var scr in Screen.AllScreens){
+    var r=scr.WorkingArea;var q=new Rectangle(r.Left+(r.Width-388)/2,r.Top+10,388,186);
+    Console.WriteLine("Monitor "+r+" clean "+Choose(r,q,new List<Rectangle>())+" occupied "+Choose(r,q,new List<Rectangle>{q}));
+   }
+   try{var wh=Find("Elgato.WaveLink");if(wh==IntPtr.Zero)Console.WriteLine("No Wave Link window");else{var b=WButtons(wh);
+    foreach(string input in new[]{"Браузер","Голосовой чат","Aux 1","Aux 2"})Console.WriteLine("found "+input+" "+(FindMute(b,input)!=null));}}catch(Exception ex){Console.WriteLine(ex.Message);}
+   SelfCheck();return;
+  }
+  long nHost;if(!long.TryParse(args[0],out nHost)||!IsWindow((IntPtr)nHost))return;
+  var helper=new IslandAssist((IntPtr)nHost);
+  Application.Run();
+  if(helper.tray!=null)helper.tray.Dispose();
+  foreach(var hook in helper.hooks)UnhookWinEvent(hook);
+  if(init)nvmlShutdown();
+  helper.DestroyHandle();GC.KeepAlive(helper);
+ }
+}
