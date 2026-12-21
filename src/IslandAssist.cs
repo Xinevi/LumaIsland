@@ -72,6 +72,13 @@ sealed partial class IslandAssist:NativeWindow {
  sealed class Obstacles:List<Rectangle>{
   public readonly List<Rectangle> chrome=new List<Rectangle>(),controls=new List<Rectangle>();
   public Rectangle header;
+  public readonly List<Rectangle> openBars=new List<Rectangle>();
+  public void ReserveEdge(Rectangle edge){
+   // The thin seam at the top of a title toolbar isn't a search box.
+   int y=edge.Top+edge.Height/2;
+   if(openBars.Any(r=>Math.Abs(r.Top-y)<=5&&r.Left<=edge.Left&&r.Right>=edge.Right))return;
+   Reserve(edge);
+  }
   public readonly HashSet<Rectangle> visual=new HashSet<Rectangle>();
   public readonly List<Rectangle> video=new List<Rectangle>();
   public void ProtectVideo(Rectangle r){
@@ -242,13 +249,36 @@ sealed partial class IslandAssist:NativeWindow {
      if(region.Width>=home.Width+96&&region.Height>=48&&region.Width<=1600){
       var src=region;src.Offset(-display.Left,-display.Top);
       using(var band=frame.Clone(src,frame.PixelFormat))
-       foreach(var r in PanelEdges(band,region,home,(int)Math.Ceiling(8*scale)))zones.Reserve(r);
+       foreach(var r in PanelEdges(band,region,home,(int)Math.Ceiling(8*scale)))zones.ReserveEdge(r);
      }
     }
     var visual=VisualRegions(frame,display,area,mask,Math.Max(16,(int)Math.Round(16*scale)));
     zones.visual.UnionWith(visual);zones.AddRange(visual);
    }
   }catch(System.ComponentModel.Win32Exception){}catch(ArgumentException){}catch(ExternalException){}catch(OutOfMemoryException){}
+ }
+ // A toolbar's bounding box also covers empty space between its children.
+ // Scrolled text can have stale bounds behind the toolbar. Only clip it
+ // when a content viewport starts at its bottom; never clip real controls.
+ static void ResolveToolbars(Obstacles zones,List<Rectangle> bars,List<Rectangle> groups,List<Rectangle> labels){
+  var views=new List<Rectangle>();
+  foreach(var bar in bars){
+   if(!zones.controls.Any(r=>bar.Contains(r.Left+r.Width/2,r.Top+r.Height/2))){
+    var solid=Rectangle.Inflate(bar,6,6);
+    zones.Add(solid);zones.controls.Add(solid);continue;
+   }
+   foreach(var view in groups)
+    if(Math.Abs(view.Top-bar.Bottom)<=2&&view.Left>=bar.Left-12&&view.Right<=bar.Right+12)
+     {views.Add(view);zones.openBars.Add(bar);}
+  }
+  foreach(var label in labels){
+   var r=label;
+   foreach(var view in views){
+    if(label.Left+6<view.Left||label.Right-6>view.Right||label.Top+6>=view.Top||label.Bottom-6<=view.Top)continue;
+    r=Rectangle.FromLTRB(r.Left,Math.Max(r.Top,view.Top-6),r.Right,r.Bottom);
+   }
+   if(r.Height>0)zones.Add(r);
+  }
  }
  static Obstacles ReadBounds(IntPtr h,bool discord){
   bool desktop=DesktopClass(WindowClass(h));
@@ -263,6 +293,7 @@ sealed partial class IslandAssist:NativeWindow {
   bool web=cls.StartsWith("Chrome_",StringComparison.Ordinal)||cls=="MozillaWindowClass";
   bool media=discord||web;
   var images=new List<Rectangle>();
+  var bars=new List<Rectangle>();var labels=new List<Rectangle>();var groups=new List<Rectangle>();
   if(media)req.Add(A.ClassNameProperty);
   req.AutomationElementMode=AutomationElementMode.None;
   var root=A.FromHandle(h);
@@ -283,13 +314,17 @@ sealed partial class IslandAssist:NativeWindow {
      if(b.Width>=96&&b.Height>=54&&VideoClass(c.Cached.ClassName)){
       rects.ProtectVideo(box);continue;
      }
+     if(type==CT.Group&&b.Width>=200&&b.Height>=100)groups.Add(Rectangle.Inflate(box,-6,-6));
      if(type==CT.Group||type==CT.Pane||type==CT.Custom)continue;
+     if(web&&type==CT.ToolBar){bars.Add(Rectangle.Inflate(box,-6,-6));continue;}
+     if(web&&type==CT.Text){labels.Add(box);continue;}
      if(web&&type==CT.Image&&b.Height>120){images.Add(box);continue;}
     }
     rects.Add(box);
     if(c.Cached.ControlType!=CT.Text&&c.Cached.ControlType!=CT.Image)rects.controls.Add(box);
    }
   }
+  ResolveToolbars(rects,bars,groups,labels);
   // A blurred backdrop may extend past a video on all sides.
   // Do not reserve it as another video. The pixel pass still checks its margins.
   foreach(var image in images.Distinct()){
@@ -484,6 +519,7 @@ sealed partial class IslandAssist:NativeWindow {
      if(browser&&epoch==generation)items=webHistory.Filter(h,win,items,placementClock.ElapsedMilliseconds);
      if(desktop)preferred=0;
      RevealCenter(blockers,area,original,items);
+     if(editor)blockers.openBars.AddRange(items.openBars);
      InspectMonitor(display,area,win,original,mask,blockers,scale,browser,desktop);
      blockers.video.AddRange(items.video);
      blockers.AddRange(items);blockers.controls.AddRange(items.controls);
@@ -502,7 +538,8 @@ sealed partial class IslandAssist:NativeWindow {
       Func<Rectangle,double> distance=r=>Math.Pow(r.Left-target.Left,2)+Math.Pow(r.Top-target.Top,2);
       if(preferred>0&&SafeChoice(preferred,area,original,blockers)&&distance(Slot(area,original,preferred))<=distance(exact)+16)
        result=preferred;
-      if(epoch==generation&&fg==GetForegroundWindow())
+      if(exact.Top<=target.Top+4&&Math.Abs(exact.Left-target.Left)<=target.Width/2)result=nearest;
+      else if(epoch==generation&&fg==GetForegroundWindow())
        result=Suggest(area,original,blockers,result,!desktop&&(h==fg||imageMode==2)?h:IntPtr.Zero,epoch,display);
      }else result=LeastOverlap(area,original,blockers);
     }
@@ -597,7 +634,9 @@ sealed partial class IslandAssist:NativeWindow {
    int risk=Risk(here,z),next=Risk(there,z);
    // A free spot is sticky. Only a confirmed return to top center can
    // displace it, regardless of how much closer another candidate is.
-   if(risk==0&&(proposed!=2||next!=0)){waiting=0;return current;}
+   bool nearHome=there.Top<=home.Top+4&&Math.Abs(there.Left-home.Left)<=home.Width/2;
+   bool alreadyNear=here.Top<=home.Top+4&&Math.Abs(here.Left-home.Left)<=home.Width/2;
+   if(risk==0&&(next!=0||!(proposed==2||(nearHome&&!alreadyNear)))){waiting=0;return current;}
    if(next>risk){waiting=0;return current;}
    if(next==risk&&next!=0){
     // With no clear gap, require a material reduction in occlusion.

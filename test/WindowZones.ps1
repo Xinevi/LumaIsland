@@ -212,3 +212,29 @@ if($history.Filter([IntPtr]1,$screen,$next,3200).video.Count -ne 0){throw 'video
 $null=$history.Filter([IntPtr]1,$screen,$frame,3400)
 if($history.Filter([IntPtr]2,$screen,$empty,3500).video.Count -ne 0){throw 'video crossed windows'}
 'Transient browser gaps OK'
+# Split editor: title button on the left, actions on the right, text scrolled behind toolbar.
+$work=[Drawing.Rectangle]::new(-1280,-55,1280,976)
+$origin=[Drawing.Rectangle]::new(-800,-43,320,44)
+$set=New-ScanBoxes
+$bars=[Collections.Generic.List[Drawing.Rectangle]]::new()
+$views=[Collections.Generic.List[Drawing.Rectangle]]::new()
+$textRects=[Collections.Generic.List[Drawing.Rectangle]]::new()
+$bars.Add([Drawing.Rectangle]::new(-987,-19,974,46))
+$views.Add([Drawing.Rectangle]::new(-992,27,692,894))
+$textRects.Add([Drawing.Rectangle]::new(-764,-41,427,77))
+foreach($btn in @([Drawing.Rectangle]::new(-985,-16,258,40),[Drawing.Rectangle]::new(-340,-16,40,40))){
+ $set.Add($btn);$set.controls.Add($btn)
+}
+$t.GetMethod('ResolveToolbars',$flags).Invoke($null,@($set,$bars,$views,$textRects))
+$set.ReserveEdge([Drawing.Rectangle]::new(-896,-25,512,16))
+$gap=$nearest.Invoke($null,@($work,$origin,$set))
+$pos=$slotMethod.Invoke($null,@($work,$origin,$gap))
+if($pos.Left -ne -727 -or $pos.Top -ne -43 -or $set.Where({$_.IntersectsWith($pos)}).Count){throw "missing toolbar gap $pos"}
+$low=0x40000000 -bor (196 -shl 15) -bor 730
+$latch=[Activator]::CreateInstance($kind,$true)
+$null=$latch.Resolve(-1,$low,$work,$origin,$set,[IntPtr]1,0)
+if($latch.Resolve($low,$gap,$work,$origin,$set,[IntPtr]1,3000) -ne $low){throw "toolbar flicker"}
+if($latch.Resolve($low,$gap,$work,$origin,$set,[IntPtr]1,4600) -ne $gap){throw "stuck below toolbar"}
+$set.Add($pos);$set.controls.Add($pos)
+if($latch.Resolve($gap,$low,$work,$origin,$set,[IntPtr]1,4700) -ne $low){throw "toolbar button ignored"}
+"Split editor gap and stable return OK"
