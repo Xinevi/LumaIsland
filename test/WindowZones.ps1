@@ -151,3 +151,64 @@ $pick=$nearest.Invoke($null,@($screen,$panelOrigin,$zone))
 $pos=$slotMethod.Invoke($null,@($screen,$panelOrigin,$pick))
 if($pick -lt 0 -or $pos.IntersectsWith($short) -or $pos.Top -lt 124){throw 'portrait overlap'}
 'Portrait video OK'
+# Run the production decision logic on repeated scans with changing proposals.
+$kind=$t.GetNestedType('PositionLatch',[Reflection.BindingFlags]'NonPublic')
+$latch=[Activator]::CreateInstance($kind,$true)
+$visible=$t.GetMethod('WindowZones',$flags).Invoke($null,@([Drawing.Rectangle]::Empty,$screen,1.0,$false,$false))
+$middle=[Drawing.Rectangle]::new(620,10,170,58)
+$visible.Add($middle)
+$visible.controls.Add($middle)
+$left=0x40000000 -bor (145 -shl 15) -bor 360
+$right=0x40000000 -bor (145 -shl 15) -bor 1090
+function Check-Decision([int]$current,[int]$suggestion,[long]$time,[int]$expected){
+ $result=$latch.Resolve($current,$suggestion,$screen,$panelOrigin,$visible,[IntPtr]1,$time)
+ if($result -ne $expected){throw "time $time expected $expected got $result"}
+}
+Check-Decision -1 $left 0 $left
+foreach($i in 1..100){
+ $suggestion=if($i%2){$right}else{4}
+ Check-Decision $left $suggestion ($i*600) $left
+}
+$visible.Clear();$visible.controls.Clear()
+Check-Decision $left 2 60500 $left
+$visible.Add($middle)
+Check-Decision $left $right 61200 $left
+$visible.Clear()
+Check-Decision $left 2 62000 $left
+Check-Decision $left 2 62800 $left
+Check-Decision $left 2 63600 2
+# One visual flicker should not displace the settled island.
+$visible.Add($middle)
+Check-Decision 2 $right 64300 2
+$visible.Clear()
+Check-Decision 2 2 65100 2
+$visible.Add($middle)
+Check-Decision 2 $right 66000 2
+Check-Decision 2 $right 66600 $right
+# A new real button or video must interrupt even the settling delay.
+$button=$slotMethod.Invoke($null,@($screen,$panelOrigin,$right))
+$visible.controls.Add($button);$visible.Add($button)
+Check-Decision $right $left 66700 $left
+$visible.Clear();$visible.controls.Clear()
+$visible.ProtectVideo($slotMethod.Invoke($null,@($screen,$panelOrigin,$left)))
+Check-Decision $left 2 66800 2
+"Position stability, center recovery and urgent controls OK"
+$history=[Activator]::CreateInstance($t.GetNestedType('BrowserHistory',[Reflection.BindingFlags]'NonPublic'),$true)
+function New-ScanBoxes {
+ $set=$t.GetMethod('WindowZones',$flags).Invoke($null,@([Drawing.Rectangle]::Empty,$screen,1.0,$false,$false))
+ return ,$set
+}
+$frame=New-ScanBoxes
+$frame.ProtectVideo($short)
+$null=$history.Filter([IntPtr]1,$screen,$frame,0)
+$empty=New-ScanBoxes
+if($history.Filter([IntPtr]1,$screen,$empty,700).video.Count -ne 1){throw 'empty UIA dropped video'}
+$partial=New-ScanBoxes
+$partial.Add($middle)
+if($history.Filter([IntPtr]1,$screen,$partial,1800).video.Count -ne 1){throw 'first missing video sample'}
+$next=New-ScanBoxes
+$next.Add($middle)
+if($history.Filter([IntPtr]1,$screen,$next,3200).video.Count -ne 0){throw 'video retained after removal'}
+$null=$history.Filter([IntPtr]1,$screen,$frame,3400)
+if($history.Filter([IntPtr]2,$screen,$empty,3500).video.Count -ne 0){throw 'video crossed windows'}
+'Transient browser gaps OK'

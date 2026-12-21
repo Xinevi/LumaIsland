@@ -28,7 +28,7 @@ sealed partial class IslandAssist:NativeWindow {
  DateTime retry;
  volatile int generation;
  int jobState,reported=-1;
- DateTime nextScan,returnAfter,earliestRescan;
+ DateTime nextScan,earliestRescan;
  volatile int scanMs=1800;
  IntPtr observed;
  void State(int value){if(reported!=value){reported=value;Reply(35,value);}}
@@ -290,17 +290,17 @@ sealed partial class IslandAssist:NativeWindow {
     if(c.Cached.ControlType!=CT.Text&&c.Cached.ControlType!=CT.Image)rects.controls.Add(box);
    }
   }
-  // A blurred backdrop can extend well past a portrait video on both sides.
+  // A blurred backdrop may extend past a video on all sides.
   // Do not reserve it as another video. The pixel pass still checks its margins.
   foreach(var image in images.Distinct()){
-   if(rects.video.Any(v=>image.Contains(v)&&v.Height>v.Width&&image.Width>v.Width*1.35&&image.Height>v.Height*1.1))continue;
+   if(rects.video.Any(v=>image.Contains(v)&&image.Width>v.Width*1.35&&image.Height>v.Height*1.1))continue;
    rects.Add(image);
   }
   return rects;
  }
  const string Pref=@"HKEY_CURRENT_USER\Software\LumaIsland\Positions";
  void Reply(int op,int n){PostMessage(host,Msg,(IntPtr)op,(IntPtr)n);}
- int fullW=380,fullH=184,completed,compactW,compactH;
+ int fullW=380,fullH=184,compactW,compactH;
  IntPtr jobWindow,jobTarget;
  [DllImport("user32")]static extern bool IsWindowVisible(IntPtr h);
  delegate bool EnumFn(IntPtr h,IntPtr data);
@@ -431,9 +431,8 @@ sealed partial class IslandAssist:NativeWindow {
   if(!intersection.IntersectsWith(Slot(area,Origin(),2))||DesktopClass(WindowClass(h))||BackgroundSurface(h)){
    h=UnderIsland(area);
    if(h==IntPtr.Zero||!GetWindowRect(h,out w)){
-    generation++;observed=IntPtr.Zero;State(0);
-    int center=2;
-    if(center>=0&&!CursorInPill()&&DateTime.UtcNow>=returnAfter)Place(center);
+    generation++;observed=IntPtr.Zero;
+    if(!CursorInPill())AcceptLayout(new LayoutScan{area=area,origin=Slot(area,Origin(),2),boxes=new Obstacles(),proposed=2},IntPtr.Zero);
     return;
    }
   }
@@ -482,6 +481,7 @@ sealed partial class IslandAssist:NativeWindow {
     },IntPtr.Zero);
     {
      var items=desktop?DesktopBounds(h):ReadBounds(h,name.StartsWith("Discord",StringComparison.OrdinalIgnoreCase));
+     if(browser&&epoch==generation)items=webHistory.Filter(h,win,items,placementClock.ElapsedMilliseconds);
      if(desktop)preferred=0;
      RevealCenter(blockers,area,original,items);
      InspectMonitor(display,area,win,original,mask,blockers,scale,browser,desktop);
@@ -489,7 +489,7 @@ sealed partial class IslandAssist:NativeWindow {
      blockers.AddRange(items);blockers.controls.AddRange(items.controls);
     }
     scanMs=(int)Math.Max(1200,Math.Min(4800,cost.ElapsedMilliseconds*9));
-    if(!desktop&&cost.ElapsedMilliseconds>900){slowH=h;retry=DateTime.UtcNow.AddSeconds(20);}
+    if(!desktop&&cost.ElapsedMilliseconds>900){slowH=h;retry=DateTime.UtcNow.AddSeconds(browser?4:20);}
     int center=TopCenter(area,original,blockers);
     if(center>=0)result=2;
     else {
@@ -500,18 +500,21 @@ sealed partial class IslandAssist:NativeWindow {
       // A remembered or AI choice cannot turn a small nudge into a distant jump.
       var target=Slot(area,original,2);
       Func<Rectangle,double> distance=r=>Math.Pow(r.Left-target.Left,2)+Math.Pow(r.Top-target.Top,2);
-      if(measured>=FreePoint&&SafeChoice(measured,area,original,blockers)&&
-         Math.Sqrt(distance(Slot(area,original,measured)))<=Math.Sqrt(distance(exact))+10)result=measured;
       if(preferred>0&&SafeChoice(preferred,area,original,blockers)&&distance(Slot(area,original,preferred))<=distance(exact)+16)
        result=preferred;
       if(epoch==generation&&fg==GetForegroundWindow())
        result=Suggest(area,original,blockers,result,!desktop&&(h==fg||imageMode==2)?h:IntPtr.Zero,epoch,display);
      }else result=LeastOverlap(area,original,blockers);
     }
-   }catch{scanMs=5000;if(desktop&&SafeChoice(2,area,original,blockers))result=2;}
+   }catch{
+    // An unavailable UI tree is not evidence that the home position is clear.
+    scanMs=2500;busy=false;PostMessage(Handle,Msg,(IntPtr)12,IntPtr.Zero);return;
+   }
    earliestRescan=DateTime.UtcNow.AddMilliseconds(Math.Max(520,Math.Min(1600,cost.ElapsedMilliseconds*6)));
-   completed=epoch;
-   if(epoch==generation&&GetForegroundWindow()==fg&&observed==h)PostMessage(Handle,Msg,(IntPtr)11,(IntPtr)result);
+   if(epoch==generation&&GetForegroundWindow()==fg&&observed==h){
+    completed=new LayoutScan{epoch=epoch,area=area,origin=original,boxes=blockers,proposed=result,state=jobState};
+    PostMessage(Handle,Msg,(IntPtr)11,(IntPtr)epoch);
+   }
    busy=false;PostMessage(Handle,Msg,(IntPtr)12,IntPtr.Zero);
   });
  }
@@ -526,7 +529,102 @@ sealed partial class IslandAssist:NativeWindow {
   return pid==hostPid&&Overlay(hit);
  }
 
- void Place(int n){if(measured!=n){Reply(2,n);measured=n;returnAfter=DateTime.UtcNow.AddMilliseconds(950);}}
+ // Chromium briefly drops the whole accessibility tree or just its video
+ // subtree during redraws. Missing data must not create a new empty lane.
+ readonly BrowserHistory webHistory=new BrowserHistory();
+ sealed class BrowserHistory {
+  IntPtr source;
+  Rectangle bounds;
+  Obstacles good;
+  long sampled,videoSeen;
+  Rectangle[] lastVideo=new Rectangle[0];
+  int misses;
+  public Obstacles Filter(IntPtr h,Rectangle win,Obstacles items,long now){
+   if(source!=h||win!=bounds){
+    good=null;lastVideo=new Rectangle[0];source=h;bounds=win;misses=0;
+   }
+   if(good!=null&&items.Count==0&&now-sampled<5500)return good;
+   if(items.Count>0){good=items;sampled=now;}
+   if(items.video.Count>0){
+    lastVideo=items.video.ToArray();videoSeen=now;misses=0;
+   }else if(lastVideo.Length>0){
+    ++misses;
+    if(now-videoSeen<6000&&(misses<2||now-videoSeen<1600)){
+     foreach(var r in lastVideo)items.ProtectVideo(r);
+    }else lastVideo=new Rectangle[0];
+   }
+   return items;
+  }
+ }
+ // Only the UI thread accepts a scan. A stale scan or a late cloud reply
+ // cannot advance the confirmation timer for the next window.
+ sealed class LayoutScan {
+  public int epoch,proposed,state;
+  public Rectangle area,origin;
+  public Obstacles boxes;
+ }
+ volatile LayoutScan completed;
+ readonly PositionLatch latch=new PositionLatch();
+ sealed class PositionLatch {
+  Rectangle screen;
+  IntPtr window;
+  int waiting;
+  long since,lastMove,lastSample;
+  public bool Pending {get{return waiting!=0;}}
+  static int Risk(Rectangle r,Obstacles z){
+   if(z.video.Any(r.IntersectsWith))return 4;
+   if(z.controls.Any(r.IntersectsWith))return 3;
+   if(z.chrome.Any(r.IntersectsWith))return 2;
+   return z.Any(r.IntersectsWith)?1:0;
+  }
+  static long Overlap(Rectangle r,Obstacles z){
+   long sum=0;
+   foreach(var b in z){var a=Rectangle.Intersect(b,r);sum+=(long)a.Width*a.Height;}
+   return sum;
+  }
+  int Move(int to,long now){
+   waiting=0;lastMove=now;return to;
+  }
+  public int Resolve(int current,int proposed,Rectangle area,Rectangle home,Obstacles z,IntPtr target,long now){
+   bool changed=area!=screen;
+   if(changed||target!=window||now-lastSample>6500)waiting=0;
+   screen=area;window=target;lastSample=now;
+   if(changed||current<0)return Move(proposed,now);
+   var here=Slot(area,home,current);
+   var there=Slot(area,home,proposed);
+   if(!area.Contains(here))return Move(proposed,now);
+   if(here==there){waiting=0;return current;}
+   int risk=Risk(here,z),next=Risk(there,z);
+   // A free spot is sticky. Only a confirmed return to top center can
+   // displace it, regardless of how much closer another candidate is.
+   if(risk==0&&(proposed!=2||next!=0)){waiting=0;return current;}
+   if(next>risk){waiting=0;return current;}
+   if(next==risk&&next!=0){
+    // With no clear gap, require a material reduction in occlusion.
+    long oldArea=Overlap(here,z),newArea=Overlap(there,z);
+    if(oldArea-newArea<Math.Max(100,oldArea/4)){waiting=0;return current;}
+   }
+   // Keep buttons, fields and video usable immediately. Pixel noise, text
+   // animations and brief gaps in UI Automation require a second sample.
+   if((risk>=3&&next==0)||(risk==4&&next<4))return Move(proposed,now);
+   int reason=risk==0?1:next==0?2:3;
+   if(waiting!=reason){waiting=reason;since=now;return current;}
+   long confirm=reason==1?1350:reason==2?450:1400;
+   long settle=reason==1?2400:reason==2?700:2400;
+   if(now-since<confirm||now-lastMove<settle)return current;
+   return Move(proposed,now);
+  }
+ }
+ static readonly Stopwatch placementClock=Stopwatch.StartNew();
+ void AcceptLayout(LayoutScan scan,IntPtr target){
+  int choice=latch.Resolve(measured,scan.proposed,scan.area,scan.origin,scan.boxes,target,placementClock.ElapsedMilliseconds);
+  if(latch.Pending){
+   DateTime follow=DateTime.UtcNow.AddMilliseconds(700);
+   if(nextScan>follow)nextScan=follow;
+  }
+  if(measured!=choice){Reply(2,choice);measured=choice;}
+  State(choice!=scan.proposed&&scan.state==3?2:scan.state);
+ }
  // Read only the accessibility subtree labelled Player, never the recommendations.
  sealed class PlayerReading {
   public string title;
@@ -727,9 +825,14 @@ sealed partial class IslandAssist:NativeWindow {
     case 8:Bluetooth(new Point((short)v,(short)(v>>16)));break;
     case 9:Wave();break;
     case 10:anchorX=(short)v;anchorY=(short)(v>>16);ready=true;generation++;delay.Stop();delay.Start();break;
-    case 11:if(completed==generation && jobWindow==GetForegroundWindow()&&jobTarget==observed){if(!CursorInPill()){
-      Place(v);State(jobState);
-    }else delay.Start();}break;
+    case 11:{
+     var scan=completed;
+     if(scan!=null&&v==generation&&scan.epoch==v&&jobWindow==GetForegroundWindow()&&jobTarget==observed){
+      completed=null;
+      if(!CursorInPill())AcceptLayout(scan,observed);else delay.Start();
+     }
+     break;
+    }
     case 12:if(pending!=0){pending=0;delay.Start();}break;
     case 13:fullW=Math.Max(100,(int)(ushort)v);fullH=Math.Max(44,v>>16);break;
     case 15:
