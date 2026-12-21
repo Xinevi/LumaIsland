@@ -119,9 +119,9 @@ sealed partial class IslandAssist {
    item.Enabled=(flags&4)==0;item.Checked=(flags&8)!=0;
    if(subgroup){
     groups[d+1]=item.DropDownItems;
-    if(name=="Положение для приложения"){
+    if(name==Tr("Положение для приложения","Position for this app")){
       item.Enabled=!String.IsNullOrEmpty(app);
-      if(item.Enabled)item.Text="Положение · "+app.Replace("&","&&");
+      if(item.Enabled)item.Text=Tr("Положение · ","Position · ")+app.Replace("&","&&");
     }
    }else{
     if(cmd>=31010&&cmd<=31016){
@@ -146,10 +146,10 @@ sealed partial class IslandAssist {
   if(kind<0||kind>2)return;
   var p=Cursor.Position;
   var menu=Popup();
-  if(!ReadMenu(menu.Items,kind)){menu.Dispose();Note("Не удалось открыть меню. Попробуйте ещё раз.");return;}
+  if(!ReadMenu(menu.Items,kind)){menu.Dispose();Note(Tr("Не удалось открыть меню. Попробуйте ещё раз.","Could not open menu. Try again."));return;}
   if(kind==0){
    menu.Items.Add(new ToolStripSeparator());
-   menu.Items.Add("Телефоны · KDE Connect",null,delegate{OpenKde();});
+   menu.Items.Add(Tr("Телефоны · KDE Connect","Phones · KDE Connect"),null,delegate{OpenKde();});
    var check=menu.Items.Add(updateStatus,null,delegate{UpdateCheck();});
    check.Enabled=Volatile.Read(ref fetching)==0;
   }
@@ -163,8 +163,8 @@ sealed partial class IslandAssist {
  }
  void InitTray(){
   var menu=Popup();menu.ShowImageMargin=true;
-  tray=new NotifyIcon{Text="Luma Island 1.0.5",Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath),ContextMenuStrip=menu,Visible=true};
-  var boot=new ToolStripMenuItem("Запускать с Windows");
+  tray=new NotifyIcon{Text="Luma Island 1.0.6",Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath),ContextMenuStrip=menu,Visible=true};
+  var boot=new ToolStripMenuItem(Tr("Запускать с Windows","Start with Windows"));
   boot.Click+=delegate{
    using(var key=Registry.CurrentUser.CreateSubKey(Run)){
     if(boot.Checked)key.DeleteValue("LumaIsland",false);
@@ -172,7 +172,7 @@ sealed partial class IslandAssist {
    }
   };
   menu.Items.Add(boot);
-  menu.Items.Add("Полностью закрыть",null,delegate{
+  menu.Items.Add(Tr("Полностью закрыть","Quit Luma Island"),null,delegate{
     closing=true;
     try{using(var e=EventWaitHandle.OpenExisting(@"Local\LumaIsland.Exit"))e.Set();}catch{}
     Application.ExitThread();
@@ -181,6 +181,6 @@ sealed partial class IslandAssist {
    using(var key=Registry.CurrentUser.OpenSubKey(Run))boot.Checked=key!=null&&key.GetValue("LumaIsland")!=null;
   };
   Application.ThreadExit+=delegate{closing=true;tray.Visible=false;};
-  if(Environment.GetEnvironmentVariable("LUMA_RECOVERY")!="1")UpdateCheck();else updateStatus="Восстановлена предыдущая версия · повторить";
+  if(Environment.GetEnvironmentVariable("LUMA_RECOVERY")!="1")UpdateCheck();else updateStatus=Tr("Восстановлена предыдущая версия · повторить","Previous version restored · retry");
  }
 }

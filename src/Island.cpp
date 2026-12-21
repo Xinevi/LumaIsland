@@ -12,6 +12,8 @@
 
 #include <winsock2.h>
 #include <windows.h>
+static const bool uiRussian=PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_RUSSIAN;
+static const wchar_t* UiPair(const wchar_t* ru,const wchar_t* en){return uiRussian?ru:en;}
 #include <uiautomation.h>
 #include <winioctl.h>
 #include <unknwn.h>
@@ -78,6 +80,7 @@
 #include <winrt/base.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Media.h>
 #include <winrt/Windows.Media.Control.h>
 #include <winrt/Windows.Networking.Connectivity.h>
 #include <winrt/Windows.ApplicationModel.Store.Preview.InstallControl.h>
@@ -465,8 +468,8 @@ inline std::wstring ClipPreview(const std::wstring& text, size_t maxChars) {
 inline std::wstring ClipAgo(int64_t now, int64_t at) {
     const int64_t s = now > at ? now - at : 0;
     if (s < 60) return Loc(L"now");
-    if (s < 3600) return std::to_wstring(s / 60) + L" мин";
-    return std::to_wstring(s / 3600) + L" ч";
+    if (s < 3600) return std::to_wstring(s / 60) + UiPair(L" мин",L" min");
+    return std::to_wstring(s / 3600) + UiPair(L" ч",L" h");
 }
 
 // The saved list (encrypted with the user's Windows key before it's written): "DICH1", then per entry its
@@ -2727,19 +2730,19 @@ inline std::wstring ThreeFigures(double v) {
     return buf;
 }
 inline std::wstring FormatSize(double bytes) {
-    static const wchar_t* const kUnits[] = {L"Б", L"КБ", L"МБ", L"ГБ", L"ТБ"};
+    static const wchar_t* const kUnits[] = {UiPair(L"Б",L"B"), UiPair(L"КБ",L"KB"), UiPair(L"МБ",L"MB"), UiPair(L"ГБ",L"GB"), UiPair(L"ТБ",L"TB")};
     if (!(bytes >= 0)) bytes = 0;
     int u = 0;
     while (u < 4 && bytes >= 1000.0) {
         bytes /= 1024.0;
         ++u;
     }
-    if (u == 0) return std::to_wstring(int64_t(bytes)) + L" Б";
+    if (u == 0) return std::to_wstring(int64_t(bytes)) + UiPair(L" Б",L" B");
     return ThreeFigures(bytes) + L" " + kUnits[u];
 }
 inline std::wstring FormatSpeed(double bytesPerSec, bool bits, int* unitState) {
-    static const wchar_t* const kBytes[] = {L"Б/с", L"КБ/с", L"МБ/с", L"ГБ/с"};
-    static const wchar_t* const kBits[] = {L"бит/с", L"Кбит/с", L"Мбит/с", L"Гбит/с"};
+    static const wchar_t* const kBytes[] = {UiPair(L"Б/с",L"B/s"), UiPair(L"КБ/с",L"KB/s"), UiPair(L"МБ/с",L"MB/s"), UiPair(L"ГБ/с",L"GB/s")};
+    static const wchar_t* const kBits[] = {UiPair(L"бит/с",L"bit/s"), UiPair(L"Кбит/с",L"Kbit/s"), UiPair(L"Мбит/с",L"Mbps"), UiPair(L"Гбит/с",L"Gbps")};
     double v = std::max(0.0, bytesPerSec) * (bits ? 8.0 : 1.0);
     const double base = bits ? 1000.0 : 1024.0;
     int u = unitState ? std::clamp(*unitState, 0, 3) : 0;
@@ -2755,23 +2758,23 @@ inline std::wstring FormatSpeed(double bytesPerSec, bool bits, int* unitState) {
 inline std::wstring FormatEta(double seconds) {
     if (!(seconds > 0)) return L"—";
     wchar_t buf[48];
-    if (seconds < 4) return L"< 5 с";
+    if (seconds < 4) return UiPair(L"< 5 с",L"< 5 s");
     if (seconds < 60) {
-        swprintf(buf, 48, L"%d с", int(std::ceil(seconds / 5.0) * 5));
+        swprintf(buf, 48, UiPair(L"%d с",L"%d s"), int(std::ceil(seconds / 5.0) * 5));
         return buf;
     }
     const int mins = int(std::ceil(seconds / 60.0));
     if (mins < 60) {
-        swprintf(buf, 48, L"%d мин", mins);
+        swprintf(buf, 48, UiPair(L"%d мин",L"%d min"), mins);
         return buf;
     }
     const int h = mins / 60, m = mins % 60;
     if (h >= 10) {
-        swprintf(buf, 48, L"≈ %d ч", int(std::lround(seconds / 3600.0)));
+        swprintf(buf, 48, UiPair(L"≈ %d ч",L"≈ %d h"), int(std::lround(seconds / 3600.0)));
         return buf;
     }
-    if (m == 0) swprintf(buf, 48, L"%d ч", h);
-    else swprintf(buf, 48, L"%d ч %d мин", h, m);
+    if (m == 0) swprintf(buf, 48, UiPair(L"%d ч",L"%d h"), h);
+    else swprintf(buf, 48, UiPair(L"%d ч %d мин",L"%d h %d min"), h, m);
     return buf;
 }
 // Clock time from minutes since midnight: "23:11" or "11:11 PM".
@@ -4001,7 +4004,7 @@ inline void BadgeButton(Ui& ui, D2D1_RECT_F rect, D2D1_POINT_2F c, float size, c
         const float g = std::max(1.5f, size * 0.1f);
         StrokeRounded(ui, D2D1::RectF(r.left - g, r.top - g, r.right + g, r.bottom + g), size * 0.34f, Lift(kDownTint, 0.4f, 0.95f), g);
     }
-    if (hits) hits->Add(Local(ui, rect, r, size * 0.15f), Act::OpenApp, item, source.empty() ? L"Открыть приложение" : L"Открыть " + source);
+    if (hits) hits->Add(Local(ui, rect, r, size * 0.15f), Act::OpenApp, item, source.empty() ? UiPair(L"Открыть приложение",L"Open app") : UiPair(L"Открыть ",L"Open ") + source);
 }
 
 // A thin progress bar; the unknown case shows a gliding segment.
@@ -4133,8 +4136,8 @@ inline D2D1_COLOR_F HeadlineColor(const Item& it) {
 inline std::wstring StatusLine(const Item& it) {
     if (!it.phaseText.empty()) return it.phaseText;
     if (it.eta.empty() || it.eta == L"—") return it.amount;
-    std::wstring s = L"Осталось " + it.eta;
-    if (!it.doneBy.empty()) s += L" · к " + it.doneBy;
+    std::wstring s = UiPair(L"Осталось ",L"Remaining ") + it.eta;
+    if (!it.doneBy.empty()) s += UiPair(L" · к ",L" · by ") + it.doneBy;
     return s;
 }
 
@@ -4175,7 +4178,7 @@ inline void DrawHero(Ui& ui, D2D1_RECT_F rect, const View& v, double t, Hits* hi
     const float titleR = it.hasFile ? right - d - S(8) : right;
     Text(ui, it.title, 17, DWRITE_FONT_WEIGHT_SEMI_BOLD, D2D1::RectF(x, T + S(36), titleR, T + S(60)), White(1.0f));
     float ix = right - d * 0.5f;
-    if (it.hasFile) DrawIconButton(ui, rect, D2D1::Point2F(ix, T + S(47)), d, Glyph::Folder, v, hits, Act::ShowFolder, 0, L"Показать в папке");
+    if (it.hasFile) DrawIconButton(ui, rect, D2D1::Point2F(ix, T + S(47)), d, Glyph::Folder, v, hits, Act::ShowFolder, 0, UiPair(L"Показать в папке",L"Show in folder"));
     // Speed, large; upload alongside when both move.
     Text(ui, Headline(it), 27, DWRITE_FONT_WEIGHT_LIGHT,
          D2D1::RectF(x, T + S(60), right, T + S(94)), HeadlineColor(it));
@@ -4224,7 +4227,7 @@ inline void DrawDeck(Ui& ui, D2D1_RECT_F rect, const View& v, double t, Hits* hi
     SkyUI::FittedText(ui, Headline(lead), 14, DWRITE_FONT_WEIGHT_LIGHT,
          D2D1::RectF(x, T + S(70), colR, T + S(95)), HeadlineColor(lead));
     // Short form here: just the time left (the clock fits on the single-transfer card).
-    std::wstring status = !lead.phaseText.empty() ? lead.phaseText : (!lead.eta.empty() && lead.eta != L"—") ? L"Ещё " + lead.eta : lead.amount;
+    std::wstring status = !lead.phaseText.empty() ? lead.phaseText : (!lead.eta.empty() && lead.eta != L"—") ? UiPair(L"Ещё ",L"More ") + lead.eta : lead.amount;
     Text(ui, status, 11, DWRITE_FONT_WEIGHT_NORMAL, D2D1::RectF(x, T + S(95), colR, T + S(110)), SkyUI::kGrey);
     DrawBar(ui, D2D1::RectF(x, T + S(116), colR - S(32), T + S(119)), lead.progress, BarTint(lead), t, v.reducedMotion);
     Text(ui, lead.percent, 10.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, D2D1::RectF(colR - S(30), T + S(110), colR, T + S(125)), White(0.9f),
@@ -4259,7 +4262,7 @@ inline void DrawDeck(Ui& ui, D2D1_RECT_F rect, const View& v, double t, Hits* hi
         FillRounded(ui, c, S(6), White(0.12f));
         StrokeRounded(ui, c, S(6), White(0.22f), S(1));
         Text(ui, L"+" + std::to_wstring(others - shown), 15, DWRITE_FONT_WEIGHT_SEMI_BOLD, c, White(0.95f), DWRITE_TEXT_ALIGNMENT_CENTER);
-        Text(ui, L"все", 9.5f, DWRITE_FONT_WEIGHT_NORMAL, D2D1::RectF(c.left - S(6), c.bottom + S(4), c.right + S(6), c.bottom + S(17)),
+        Text(ui, UiPair(L"все",L"all"), 9.5f, DWRITE_FONT_WEIGHT_NORMAL, D2D1::RectF(c.left - S(6), c.bottom + S(4), c.right + S(6), c.bottom + S(17)),
              SkyUI::kGrey, DWRITE_TEXT_ALIGNMENT_CENTER);
         if (hits) {
             hits->more = D2D1::RectF((c.left - L) / ui.scale, (c.top - T) / ui.scale, (c.right - L) / ui.scale, (c.bottom - T) / ui.scale + 18);
@@ -4303,7 +4306,7 @@ inline void DrawList(Ui& ui, D2D1_RECT_F rect, const View& v, double t, Hits* hi
         }
     }
     if (int(v.items.size()) > 4) {
-        Text(ui, std::to_wstring(first + 1) + L"–" + std::to_wstring(first + rows) + L" из " + std::to_wstring(v.items.size()), 10, DWRITE_FONT_WEIGHT_NORMAL,
+        Text(ui, std::to_wstring(first + 1) + L"–" + std::to_wstring(first + rows) + UiPair(L" из ",L" of ") + std::to_wstring(v.items.size()), 10, DWRITE_FONT_WEIGHT_NORMAL,
              D2D1::RectF(L + S(44), rect.bottom - S(20), R - S(44), rect.bottom - S(6)), SkyUI::kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
     } else {
         DrawBottomLine(ui, rect, v);
@@ -4366,8 +4369,8 @@ inline void DrawQuiet(Ui& ui, D2D1_RECT_F rect, const View& v, Hits* hits) {
     if (historyLink) {
         const D2D1_RECT_F link = D2D1::RectF(R - S(34) - S(64), T + S(94), R - S(34), T + S(110));
         const bool hot = Hovered(v, Act::HistoryAll, -1);
-        Text(ui, L"История ›", 11.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, link, hot ? White(1.0f) : SkyUI::kGrey, DWRITE_TEXT_ALIGNMENT_TRAILING);
-        if (hits) hits->Add(Local(ui, rect, link, S(4)), Act::HistoryAll, -1, L"Все загрузки");
+        Text(ui, UiPair(L"История ›",L"History ›"), 11.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, link, hot ? White(1.0f) : SkyUI::kGrey, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        if (hits) hits->Add(Local(ui, rect, link, S(4)), Act::HistoryAll, -1, UiPair(L"Все загрузки",L"All downloads"));
     }
     float y = T + S(122);
     if (!v.pasts.empty()) {
@@ -4402,7 +4405,7 @@ inline void DrawDone(Ui& ui, D2D1_RECT_F rect, const View& v, double t, Hits* hi
     const auto S = [&](float x) { return ui.S(x); };
     const D2D1_RECT_F cover = D2D1::RectF(L + S(30), T + S(22), L + S(30) + S(82), T + S(22) + S(123));
     const Act primary = it.game ? Act::Play : it.hasFile ? Act::OpenFile : it.canOpenApp ? Act::OpenApp : Act::None;
-    const wchar_t* primaryLabel = it.game ? L"Играть" : it.hasFile ? L"Открыть" : L"Открыть приложение";
+    const wchar_t* primaryLabel = it.game ? UiPair(L"Играть",L"Play") : it.hasFile ? UiPair(L"Открыть",L"Open") : UiPair(L"Открыть приложение",L"Open app");
     {
         RoundClip clip(ui, cover, S(10));
         DrawArt(ui, cover, it.art);
@@ -4426,10 +4429,10 @@ inline void DrawDone(Ui& ui, D2D1_RECT_F rect, const View& v, double t, Hits* hi
     Text(ui, src, 11.5f, DWRITE_FONT_WEIGHT_NORMAL, D2D1::RectF(x + S(15), T + S(19), right - S(26), T + S(35)), SkyUI::kGrey);
     DrawIconButton(ui, rect, D2D1::Point2F(right - S(10), T + S(27)), S(20), Glyph::Close, v, hits, Act::Dismiss, -1, Loc(L"Dismiss"));
     Text(ui, it.title, 17, DWRITE_FONT_WEIGHT_SEMI_BOLD, D2D1::RectF(x, T + S(36), right, T + S(60)), White(1.0f));
-    Text(ui, it.amount.empty() ? std::wstring(L"Готово") : it.amount, 27, DWRITE_FONT_WEIGHT_LIGHT, D2D1::RectF(x, T + S(60), right, T + S(94)),
+    Text(ui, it.amount.empty() ? std::wstring(UiPair(L"Готово",L"Done")) : it.amount, 27, DWRITE_FONT_WEIGHT_LIGHT, D2D1::RectF(x, T + S(60), right, T + S(94)),
          White(1.0f));
     std::wstring status = it.eta;
-    if (!it.where.empty()) status += (status.empty() ? L"" : L" · ") + std::wstring(L"в ") + it.where;
+    if (!it.where.empty()) status += (status.empty() ? L"" : L" · ") + std::wstring(UiPair(L"в ",L"at ")) + it.where;
     Text(ui, status, 12.5f, DWRITE_FONT_WEIGHT_NORMAL, D2D1::RectF(x, T + S(94), right, T + S(111)), SkyUI::kGrey);
     // The actions, as a row of round icons.
     const float d = S(30), gap = S(10), cy = T + S(134);
@@ -4439,11 +4442,11 @@ inline void DrawDone(Ui& ui, D2D1_RECT_F rect, const View& v, double t, Hits* hi
         cx += d + gap;
         return c;
     };
-    if (it.game) DrawIconButton(ui, rect, next(), d, Glyph::Play, v, hits, Act::Play, -1, L"Играть", kDoneGreen);
-    else if (it.hasFile) DrawIconButton(ui, rect, next(), d, Glyph::Open, v, hits, Act::OpenFile, -1, L"Открыть", kDoneGreen);
+    if (it.game) DrawIconButton(ui, rect, next(), d, Glyph::Play, v, hits, Act::Play, -1, UiPair(L"Играть",L"Play"), kDoneGreen);
+    else if (it.hasFile) DrawIconButton(ui, rect, next(), d, Glyph::Open, v, hits, Act::OpenFile, -1, UiPair(L"Открыть",L"Open"), kDoneGreen);
     if (it.hasFile) {
-        DrawIconButton(ui, rect, next(), d, Glyph::Folder, v, hits, Act::ShowFolder, -1, L"Показать в папке");
-        if (!it.game) DrawIconButton(ui, rect, next(), d, Glyph::Copy, v, hits, Act::Copy, -1, L"Скопировать в буфер");
+        DrawIconButton(ui, rect, next(), d, Glyph::Folder, v, hits, Act::ShowFolder, -1, UiPair(L"Показать в папке",L"Show in folder"));
+        if (!it.game) DrawIconButton(ui, rect, next(), d, Glyph::Copy, v, hits, Act::Copy, -1, UiPair(L"Скопировать в буфер",L"Copy to clipboard"));
     }
     DrawBottomLine(ui, rect, v);
 }
@@ -4455,22 +4458,22 @@ inline void DrawHistory(Ui& ui, D2D1_RECT_F rect, const View& v, double t, Hits*
     const float L = rect.left, T = rect.top, R = rect.right;
     const auto S = [&](float x) { return ui.S(x); };
     const bool backHot = Hovered(v, Act::Back, -1);
-    Text(ui, L"‹  История загрузок", 12, DWRITE_FONT_WEIGHT_SEMI_BOLD, D2D1::RectF(L + S(34), T + S(12), R - S(120), T + S(28)),
+    Text(ui, UiPair(L"‹  История загрузок",L"‹  Download history"), 12, DWRITE_FONT_WEIGHT_SEMI_BOLD, D2D1::RectF(L + S(34), T + S(12), R - S(120), T + S(28)),
          backHot ? White(1.0f) : White(0.92f));
-    if (hits) hits->Add(D2D1::RectF(30, 8, 200, 30), Act::Back, -1, L"Назад");
+    if (hits) hits->Add(D2D1::RectF(30, 8, 200, 30), Act::Back, -1, UiPair(L"Назад",L"Back"));
     if (v.historyTotal > 0) {
         const D2D1_RECT_F clear = D2D1::RectF(R - S(36) - S(80), T + S(12), R - S(36), T + S(28));
         const bool hot = Hovered(v, Act::Clear, -1);
-        Text(ui, v.clearArmed ? L"Удалить?" : L"Очистить", 12, DWRITE_FONT_WEIGHT_SEMI_BOLD, clear,
+        Text(ui, v.clearArmed ? UiPair(L"Удалить?",L"Delete?") : UiPair(L"Очистить",L"Clear"), 12, DWRITE_FONT_WEIGHT_SEMI_BOLD, clear,
              v.clearArmed ? D2D1::ColorF(1.0f, 0.72f, 0.4f, 1.0f) : hot ? White(1.0f) : SkyUI::kGrey, DWRITE_TEXT_ALIGNMENT_TRAILING);
         if (hits) {
             hits->Add(Local(ui, rect, clear, S(4)), Act::Clear, -1,
-                      v.clearArmed ? L"Ещё раз, чтобы очистить историю" : L"Очистить историю и сохранить файлы");
+                      v.clearArmed ? UiPair(L"Ещё раз, чтобы очистить историю",L"Click again to clear history") : UiPair(L"Очистить историю и сохранить файлы",L"Clear history and keep files"));
         }
     } else {
-        Text(ui, L"История пуста", 15, DWRITE_FONT_WEIGHT_SEMI_BOLD, D2D1::RectF(L + S(34), T + S(70), R - S(34), T + S(92)),
+        Text(ui, UiPair(L"История пуста",L"History is empty"), 15, DWRITE_FONT_WEIGHT_SEMI_BOLD, D2D1::RectF(L + S(34), T + S(70), R - S(34), T + S(92)),
              White(0.9f), DWRITE_TEXT_ALIGNMENT_CENTER);
-        Text(ui, L"Здесь появятся завершённые загрузки", 11.5f, DWRITE_FONT_WEIGHT_NORMAL,
+        Text(ui, UiPair(L"Здесь появятся завершённые загрузки",L"Completed downloads will appear here"), 11.5f, DWRITE_FONT_WEIGHT_NORMAL,
              D2D1::RectF(L + S(34), T + S(94), R - S(34), T + S(110)), SkyUI::kGrey, DWRITE_TEXT_ALIGNMENT_CENTER);
     }
     for (size_t i = 0; i < v.pasts.size() && i < 4; ++i) {
@@ -4502,16 +4505,16 @@ inline void DrawHistory(Ui& ui, D2D1_RECT_F rect, const View& v, double t, Hits*
             const float d = S(18);
             float ix = R - S(36) - d * 0.5f;
             if (p.hasFolder) {
-                DrawIconButton(ui, rect, D2D1::Point2F(ix, y + S(21)), d, Glyph::Folder, v, hits, Act::ShowFolder, p.index, L"Показать в папке");
+                DrawIconButton(ui, rect, D2D1::Point2F(ix, y + S(21)), d, Glyph::Folder, v, hits, Act::ShowFolder, p.index, UiPair(L"Показать в папке",L"Show in folder"));
                 ix -= d + S(6);
             }
-            if (p.game) DrawIconButton(ui, rect, D2D1::Point2F(ix, y + S(21)), d, Glyph::Play, v, hits, Act::Play, p.index, L"Играть", kDoneGreen);
-            else if (p.canOpenFile) DrawIconButton(ui, rect, D2D1::Point2F(ix, y + S(21)), d, Glyph::Open, v, hits, Act::OpenFile, p.index, L"Открыть");
+            if (p.game) DrawIconButton(ui, rect, D2D1::Point2F(ix, y + S(21)), d, Glyph::Play, v, hits, Act::Play, p.index, UiPair(L"Играть",L"Play"), kDoneGreen);
+            else if (p.canOpenFile) DrawIconButton(ui, rect, D2D1::Point2F(ix, y + S(21)), d, Glyph::Open, v, hits, Act::OpenFile, p.index, UiPair(L"Открыть",L"Open"));
         }
     }
     if (v.hoverLabel.empty() && v.historyTotal > 4) {
         const int last = std::min(v.historyTotal, v.historyFirst + 4);
-        Text(ui, std::to_wstring(v.historyFirst + 1) + L"–" + std::to_wstring(last) + L" из " + std::to_wstring(v.historyTotal), 10,
+        Text(ui, std::to_wstring(v.historyFirst + 1) + L"–" + std::to_wstring(last) + UiPair(L" из ",L" of ") + std::to_wstring(v.historyTotal), 10,
              DWRITE_FONT_WEIGHT_NORMAL, D2D1::RectF(L + S(44), rect.bottom - S(20), R - S(44), rect.bottom - S(6)), SkyUI::kDim,
              DWRITE_TEXT_ALIGNMENT_CENTER);
     } else {
@@ -4699,17 +4702,17 @@ inline const KnownApp* FindKnown(const std::wstring& leafLower) {
         {L"nextcloud.exe", Kind::Sync, L"Nextcloud"}, {L"owncloud.exe", Kind::Sync, L"ownCloud"}, {L"syncthing.exe", Kind::Sync, L"Syncthing"},
         {L"insync.exe", Kind::Sync, L"Insync"}, {L"boxdrive.exe", Kind::Sync, L"Box"}, {L"synologydrive.exe", Kind::Sync, L"Synology Drive"},
         // Windows and updaters: background.
-        {L"svchost.exe", Kind::System, L"Windows"}, {L"system", Kind::System, L"Windows"}, {L"mousocoreworker.exe", Kind::System, L"Обновление Windows"},
-        {L"tiworker.exe", Kind::System, L"Обновление Windows"}, {L"usoclient.exe", Kind::System, L"Обновление Windows"},
+        {L"svchost.exe", Kind::System, L"Windows"}, {L"system", Kind::System, L"Windows"}, {L"mousocoreworker.exe", Kind::System, UiPair(L"Обновление Windows",L"Windows Update")},
+        {L"tiworker.exe", Kind::System, UiPair(L"Обновление Windows",L"Windows Update")}, {L"usoclient.exe", Kind::System, UiPair(L"Обновление Windows",L"Windows Update")},
         {L"msmpeng.exe", Kind::Sensitive, L"Microsoft Defender"}, {L"mpdefendercoreservice.exe", Kind::Sensitive, L"Microsoft Defender"},
-        {L"officeclicktorun.exe", Kind::System, L"Office"}, {L"googleupdate.exe", Kind::System, L"Обновление Google"},
-        {L"microsoftedgeupdate.exe", Kind::System, L"Обновление Edge"}, {L"braveupdate.exe", Kind::System, L"Обновление Brave"},
-        {L"backgroundtaskhost.exe", Kind::System, L"Windows"}, {L"msedgewebview2.exe", Kind::System, L"Веб-содержимое"},
+        {L"officeclicktorun.exe", Kind::System, L"Office"}, {L"googleupdate.exe", Kind::System, UiPair(L"Обновление Google",L"Google Update")},
+        {L"microsoftedgeupdate.exe", Kind::System, UiPair(L"Обновление Edge",L"Edge Update")}, {L"braveupdate.exe", Kind::System, UiPair(L"Обновление Brave",L"Brave Update")},
+        {L"backgroundtaskhost.exe", Kind::System, L"Windows"}, {L"msedgewebview2.exe", Kind::System, UiPair(L"Веб-содержимое",L"Web content")},
         {L"steamservice.exe", Kind::System, L"Steam"}, {L"steamwebhelper.exe", Kind::System, L"Steam"}, {L"nvcontainer.exe", Kind::System, L"NVIDIA"},
-        {L"searchhost.exe", Kind::System, L"Windows"}, {L"widgets.exe", Kind::System, L"Виджеты"}, {L"windhawk.exe", Kind::System, L"Windhawk"},
-        {L"phoneexperiencehost.exe", Kind::System, L"Связь с телефоном"}, {L"crossdeviceservice.exe", Kind::System, L"Связь с телефоном"},
+        {L"searchhost.exe", Kind::System, L"Windows"}, {L"widgets.exe", Kind::System, UiPair(L"Виджеты",L"Widgets")}, {L"windhawk.exe", Kind::System, L"Windhawk"},
+        {L"phoneexperiencehost.exe", Kind::System, UiPair(L"Связь с телефоном",L"Phone Link")}, {L"crossdeviceservice.exe", Kind::System, UiPair(L"Связь с телефоном",L"Phone Link")},
         // File Explorer: copies, read from its own progress window.
-        {L"explorer.exe", Kind::Explorer, L"Проводник"},
+        {L"explorer.exe", Kind::Explorer, UiPair(L"Проводник",L"File Explorer")},
         // Never looked inside: credentials, mail, security.
         {L"lsass.exe", Kind::Sensitive, L"Windows"}, {L"csrss.exe", Kind::Sensitive, L"Windows"}, {L"winlogon.exe", Kind::Sensitive, L"Windows"},
         {L"services.exe", Kind::Sensitive, L"Windows"}, {L"wininit.exe", Kind::Sensitive, L"Windows"}, {L"smss.exe", Kind::Sensitive, L"Windows"},
@@ -4717,7 +4720,7 @@ inline const KnownApp* FindKnown(const std::wstring& leafLower) {
         {L"bitwarden.exe", Kind::Sensitive, L"Bitwarden"}, {L"dashlane.exe", Kind::Sensitive, L"Dashlane"}, {L"enpass.exe", Kind::Sensitive, L"Enpass"},
         {L"nordpass.exe", Kind::Sensitive, L"NordPass"}, {L"proton pass.exe", Kind::Sensitive, L"Proton Pass"}, {L"lastpass.exe", Kind::Sensitive, L"LastPass"},
         {L"outlook.exe", Kind::Sensitive, L"Outlook"}, {L"olk.exe", Kind::Sensitive, L"Outlook"}, {L"thunderbird.exe", Kind::Sensitive, L"Thunderbird"},
-        {L"hxoutlook.exe", Kind::Sensitive, L"Почта"}, {L"signal.exe", Kind::Sensitive, L"Signal"}, {L"telegram.exe", Kind::Sensitive, L"Telegram"},
+        {L"hxoutlook.exe", Kind::Sensitive, UiPair(L"Почта",L"Mail")}, {L"signal.exe", Kind::Sensitive, L"Signal"}, {L"telegram.exe", Kind::Sensitive, L"Telegram"},
         {L"whatsapp.exe", Kind::Sensitive, L"WhatsApp"}, {L"whatsapp.root.exe", Kind::Sensitive, L"WhatsApp"},
     };
     for (const KnownApp& a : kApps) {
@@ -5105,7 +5108,7 @@ public:
             if (!isText) continue;
             const std::wstring name = CachedString(e.Get(), UIA_NamePropertyId);
             if (name.size() < 8 || name.find(L'%') != std::wstring::npos) continue;
-            if (HasLabel(name, {L" from ", L" to ", L" de ", L" von ", L" nach ", L" da ", L" из ", L" konumundan ", L" से ", L"从", L"から", L"에서 "}))
+            if (HasLabel(name, {L" from ", L" to ", L" de ", L" von ", L" nach ", L" da ", UiPair(L" из ",L" of "), L" konumundan ", L" से ", L"从", L"から", L"에서 "}))
                 return TransferCore::SafeDisplay(name.substr(0, 160));
             if (fallback.empty()) fallback = name.substr(0, 160);
         }
@@ -5331,12 +5334,12 @@ private:
         const auto has = [&](const wchar_t* w) { return c.find(w) != std::wstring::npos; };
         if (has(L"store") || has(L"wsapp")) return L"Microsoft Store";
         if (has(L"xbox") || has(L"gaming")) return L"Xbox";
-        if (has(L"office") || has(L"click-to-run") || has(L"c2r")) return L"Обновление Office";
-        if (has(L"edge")) return L"Обновление Edge";
-        if (has(L"defender") || has(L"mpsigstub")) return L"Обновление Защитника";
-        if (has(L"teams")) return L"Обновление Teams";
-        if (has(L"intune") || has(L"mdm")) return L"Рабочие приложения";
-        return L"Обновление Windows";
+        if (has(L"office") || has(L"click-to-run") || has(L"c2r")) return UiPair(L"Обновление Office",L"Office Update");
+        if (has(L"edge")) return UiPair(L"Обновление Edge",L"Edge Update");
+        if (has(L"defender") || has(L"mpsigstub")) return UiPair(L"Обновление Защитника",L"Defender Update");
+        if (has(L"teams")) return UiPair(L"Обновление Teams",L"Teams Update");
+        if (has(L"intune") || has(L"mdm")) return UiPair(L"Рабочие приложения",L"Work apps");
+        return UiPair(L"Обновление Windows",L"Windows Update");
     }
 
     // The biggest unfinished Delivery Optimization file. False when WMI didn't answer.
@@ -5429,7 +5432,7 @@ private:
             bestLeft = p.BytesTotal - p.BytesTransferred;
             *done = p.BytesTransferred;
             *total = p.BytesTotal;
-            *name = label.empty() ? std::wstring(L"Обновление приложения") : label;
+            *name = label.empty() ? std::wstring(UiPair(L"Обновление приложения",L"App update")) : label;
         }
     }
 
@@ -6652,7 +6655,7 @@ private:
             it.id = Id(L"s:" + std::to_wstring(g->appId));
             it.title = g->name;
             it.source = L"Steam";
-            it.where = (g->flags & 4u) ? L"Обновление" : L"Установка";
+            it.where = (g->flags & 4u) ? UiPair(L"Обновление",L"Update") : UiPair(L"Установка",L"Installing");
             it.exePath = steam->exe;
             it.pid = steam->pid;
             it.steamAppId = g->appId;
@@ -6664,10 +6667,10 @@ private:
             it.phase = TransferCore::SteamPhase(g->flags, moving);
             if (paused) {
                 it.phase = Phase::Paused;
-                it.phaseDetail = L"Приостановлено в Steam";
+                it.phaseDetail = UiPair(L"Приостановлено в Steam",L"Paused in Steam");
             } else if (!active) {
                 it.phase = Phase::Queued;
-                it.phaseDetail = L"В очереди №" + std::to_wstring(++queue + (steamActive_ ? 1 : 0));
+                it.phaseDetail = UiPair(L"В очереди №",L"Queued #") + std::to_wstring(++queue + (steamActive_ ? 1 : 0));
             }
             if (g->toDownload > 0) {
                 const uint64_t live = active && steam->in >= g->anchorIn ? steam->in - g->anchorIn : 0;
@@ -6972,7 +6975,7 @@ private:
         } else {
             it.id = Id(L"t:group:" + q.key);
             it.groupCount = int(active.size());
-            it.title = L"Торренты · " + std::to_wstring(active.size());
+            it.title = UiPair(L"Торренты · ",L"Torrents · ") + std::to_wstring(active.size());
             it.where = lead.name;
         }
         AddAdapterItem(q.key, std::move(it));
@@ -7117,7 +7120,7 @@ private:
     static std::wstring FolderLabel(const std::wstring& dir, const std::wstring& downloads) {
         std::wstring d = dir;
         while (!d.empty() && d.back() == L'\\') d.pop_back();
-        if (!downloads.empty() && _wcsicmp(d.c_str(), downloads.c_str()) == 0) return L"Загрузки";
+        if (!downloads.empty() && _wcsicmp(d.c_str(), downloads.c_str()) == 0) return UiPair(L"Загрузки",L"Downloads");
         return TransferCore::SafeDisplay(TransferCore::LeafName(d));
     }
 
@@ -7146,7 +7149,7 @@ private:
             it.upRate = 0;
             const App* a = nullptr;
             if (auto ai = apps_.find(p.owner); ai != apps_.end()) a = &ai->second;
-            it.source = a ? a->name : L"Загрузка";
+            it.source = a ? a->name : UiPair(L"Загрузка",L"Download");
             it.exePath = a ? a->exe : L"";
             it.pid = a ? a->pid : 0;
             it.total = it.done = -1;
@@ -7196,7 +7199,7 @@ private:
                 tr.live = true;
                 tr.appKey = k;
                 Item& it = tr.item;
-                Name(it, explorerText_.empty() ? std::wstring(L"Копирование файлов") : explorerText_, false);
+                Name(it, explorerText_.empty() ? std::wstring(UiPair(L"Копирование файлов",L"Copying files")) : explorerText_, false);
                 it.category = Category::Other;
                 it.source = a.name;
                 it.exePath = a.exe;
@@ -7326,7 +7329,7 @@ private:
             const bool seeding = a.kind == Kind::Torrent && !adapterOwners_.count(k) && a.up > a.down;
             if ((IsBackground(a.kind) || seeding) && a.down + a.up > bgBest && a.down + a.up >= opt.threshold) {
                 bgBest = a.down + a.up;
-                s.backgroundName = seeding ? a.name + L" · раздача" : a.name;
+                s.backgroundName = seeding ? a.name + UiPair(L" · раздача",L" · seeding") : a.name;
                 s.backgroundDown = a.down;
                 s.backgroundUp = a.up;
                 bgWindows = a.kind == Kind::System;
@@ -7433,7 +7436,7 @@ private:
         if (!a.titleRest.empty() && a.kind != Kind::Browser) {
             Name(it, a.titleRest, false);
         } else {
-            Name(it, upload ? L"Отправка" : a.kind == Kind::Launcher ? L"Обновление" : L"Загрузка", false);
+            Name(it, upload ? UiPair(L"Отправка",L"Upload") : a.kind == Kind::Launcher ? UiPair(L"Обновление",L"Update") : UiPair(L"Загрузка",L"Download"), false);
             it.title = a.name;
         }
         if (a.taskbarError) it.phase = Phase::Error;
@@ -7582,11 +7585,11 @@ namespace MediaLayout {
     // ── Source dock ──────────────────────────────────────────────────────────
     // Widest layout is 3 slots = 86px, so it ends at x=106, clear of the prev
     // button (~110). Draw code and hit test both read these.
-    constexpr float kDockLeft = 20.0f;
+    constexpr float kDockLeft = 14.0f;
     constexpr float kDockHeight = 30.0f;
-    constexpr float kDockSlot = 26.0f;
-    constexpr float kDockGap = 2.0f;
-    constexpr float kDockPad = 2.0f;
+    constexpr float kDockSlot = 20.0f;
+    constexpr float kDockGap = 1.0f;
+    constexpr float kDockPad = 1.0f;
     constexpr float kDockIcon = 16.0f;
     constexpr float kDockHitMin = 28.0f;
     constexpr int kDockMaxSlots = 3;            // 3 sources, or 2 sources + "+N"
@@ -7939,15 +7942,15 @@ struct ThemePalette {
     const wchar_t* border;
 };
 
-static constexpr ThemePalette kThemePalettes[] = {
-    {L"obsidian",  L"Обсидиан (по умолчанию)", L"#08080A", L"#FFFFFF", L"#9B9BA5", L"#1E1E22"},
-    {L"graphite",  L"Графит",           L"#1C1C1E", L"#FFFFFF", L"#A8A8AE", L"#323236"},
-    {L"slate",     L"Сланец",              L"#111721", L"#E9EEF6", L"#92A2B8", L"#232C3A"},
-    {L"nord",      L"Север",               L"#2E3440", L"#ECEFF4", L"#A7B0C0", L"#3B4252"},
-    {L"evergreen", L"Хвоя",          L"#0C1512", L"#E4F1EA", L"#8CAE9D", L"#1A2A23"},
-    {L"espresso",  L"Эспрессо",           L"#1A1512", L"#F6EEE7", L"#B7A395", L"#2E2420"},
-    {L"plum",      L"Слива",               L"#16111C", L"#F1EAF6", L"#AC9BB9", L"#281F33"},
-    {L"porcelain", L"Фарфор (светлая)",  L"#F5F6F8", L"#14161A", L"#5B6270", L"#D8DBE1"},
+static const ThemePalette kThemePalettes[] = {
+    {L"obsidian",  UiPair(L"Обсидиан (по умолчанию)",L"Obsidian (default)"), L"#08080A", L"#FFFFFF", L"#9B9BA5", L"#1E1E22"},
+    {L"graphite",  UiPair(L"Графит",L"Graphite"),           L"#1C1C1E", L"#FFFFFF", L"#A8A8AE", L"#323236"},
+    {L"slate",     UiPair(L"Сланец",L"Slate"),              L"#111721", L"#E9EEF6", L"#92A2B8", L"#232C3A"},
+    {L"nord",      UiPair(L"Север",L"North"),               L"#2E3440", L"#ECEFF4", L"#A7B0C0", L"#3B4252"},
+    {L"evergreen", UiPair(L"Хвоя",L"Pine"),          L"#0C1512", L"#E4F1EA", L"#8CAE9D", L"#1A2A23"},
+    {L"espresso",  UiPair(L"Эспрессо",L"Espresso"),           L"#1A1512", L"#F6EEE7", L"#B7A395", L"#2E2420"},
+    {L"plum",      UiPair(L"Слива",L"Plum"),               L"#16111C", L"#F1EAF6", L"#AC9BB9", L"#281F33"},
+    {L"porcelain", UiPair(L"Фарфор (светлая)",L"Porcelain (light)"),  L"#F5F6F8", L"#14161A", L"#5B6270", L"#D8DBE1"},
 };
 
 // Custom sits one past the last real palette. Derived, so adding a palette
@@ -8199,6 +8202,8 @@ class PixelsRef {
 };
 
 struct MediaSnapshot {
+    int repeat=-1; // off, queue, track; unknown if unsupported
+    bool viaYandexUI=false;
     bool available = false;
     bool playing = false;
     std::wstring title;
@@ -8528,7 +8533,7 @@ inline AqiView AqiViewFor(const AirQualitySnapshot& a, const WeatherSnapshot& w,
         v.category = SkyCore::UsCategory(v.value);
         v.color = SkyCore::UsColor(v.category);
         v.name = Widen(SkyCore::UsCategoryName(v.category));
-        v.scaleName = L"ИКВ США";
+        v.scaleName = UiPair(L"ИКВ США",L"US AQI");
         v.scale = 1;
         v.bands = {0, 50, 100, 150, 200, 300, 500};
     } else if (scale == 2 && a.euAqi >= 0) {
@@ -8536,7 +8541,7 @@ inline AqiView AqiViewFor(const AirQualitySnapshot& a, const WeatherSnapshot& w,
         v.category = SkyCore::EuCategory(v.value);
         v.color = SkyCore::EuColor(v.category);
         v.name = Widen(SkyCore::EuCategoryName(v.category));
-        v.scaleName = L"ИКВ ЕС";
+        v.scaleName = UiPair(L"ИКВ ЕС",L"EU AQI");
         v.scale = 2;
         v.bands = {0, 20, 40, 60, 80, 100, 125};
     } else if (a.naqi.value >= 0) {
@@ -8544,7 +8549,7 @@ inline AqiView AqiViewFor(const AirQualitySnapshot& a, const WeatherSnapshot& w,
         v.category = a.naqi.category;
         v.color = SkyCore::CpcbColor(v.category);
         v.name = Widen(SkyCore::CpcbCategoryName(v.category));
-        v.scaleName = L"ИКВ Индии";
+        v.scaleName = UiPair(L"ИКВ Индии",L"India AQI");
         v.bands = {0, 50, 100, 200, 300, 400, 500};
     } else {
         return v;
@@ -8982,6 +8987,7 @@ namespace PlayerLaunch {
  std::atomic<int> openMask{0};
  int service(const std::wstring&);
  bool opened(int app){return (openMask.load()&(1<<app))!=0;}
+ bool installed(int app){int mask=openMask.load();return !(mask&128)||(mask&(1<<(4+app)))||opened(app);}
  std::atomic<int> target{0}, generation{0};
  std::atomic<double> started{0},holdUntil{0};
  bool matches(int app,const std::wstring& source){
@@ -9059,7 +9065,9 @@ std::atomic<bool> g_tabAnimating{false};      // a tab transition is in motion (
 bool g_oleInitialized = false;
 std::atomic<bool> g_scrubbing = false;           // true while press-dragging the media timeline scrubber
 std::atomic<float> g_scrubDragFraction = 0.0f;   // live 0..1 drag position while g_scrubbing is true
-std::atomic<double> g_lastLiveSeekTime = 0.0;    // throttle gate for live seeks while dragging
+std::atomic<unsigned> seekRevision{0};
+std::atomic<ULONGLONG> seekGraceUntil{0};
+std::mutex seekLock;
 std::atomic<bool> g_audioCaptureNeeded = false;  // gates the WASAPI loopback thread
 std::atomic<bool> g_spectrumBandsNeeded = false; // only Pulse Orb / Plasma Thread read the frequency bands
 std::atomic<bool> g_manuallyHidden = false;      // user-toggled hide, via menu or hotkey
@@ -9093,6 +9101,7 @@ std::atomic<double> g_btTabSeenAt{0.0};
 // The weather card (render thread draws, window thread clicks): Sky page open, and where its chip and hero are, in
 // content units. g_skyPaused: battery saver is on, so the sky stands still.
 bool g_weatherSkyPage = false;
+double weatherSlideAt=-1;
 D2D1_RECT_F g_weatherChipHit{};
 D2D1_RECT_F g_weatherHeroHit{};
 std::atomic<double> g_weatherTabSeenAt{0.0};
@@ -9257,7 +9266,7 @@ int ClampInt(int v, int lo, int hi) {
 // ── Lyrics sync offset ───────────────────────────────────────────────────────
 // Convention: positive offset = lyrics appear EARLIER, negative = LATER.
 // Draw code only reads the atomics, so nothing here takes a lock or polls anything.
-constexpr double kLyricsBaseLookaheadSec = 0.49;  // built-in baseline; the user offset is added on top
+// SMTC already compensates for sample age. Apply only the calibrated output offset.
 constexpr int kLyricsOffsetLimitMs = 3000;
 
 // Effective offset = Mod Settings value + right-click nudge, clamped. Called from
@@ -9278,7 +9287,7 @@ double LyricsLookaheadSec() {
     const int offsetMs = g_defaultOutputIsBluetooth.load(std::memory_order_relaxed)
                              ? g_lyricsEffectiveOffsetBtMs.load(std::memory_order_relaxed)
                              : g_lyricsEffectiveOffsetMs.load(std::memory_order_relaxed);
-    return kLyricsBaseLookaheadSec + static_cast<double>(offsetMs) / 1000.0;
+    return static_cast<double>(offsetMs) / 1000.0;
 }
 
 // Smoothstep easing (ease in / ease out). Used by the Lyrics tab.
@@ -9401,7 +9410,7 @@ bool AirQualityTabOn(const Settings& s){return s.weather&&s.airQuality;}
 namespace WidgetPrefs {
  // IDs: 1 calendar, 2 weather, 3 performance, 4 files, 5 lyrics, 6 BT, 7 AQI, 8 transfers, 9 clipboard.
  constexpr int defaults[]={1,2,7,14,6,3,10,4,9};
- const wchar_t* labels[]={L"Главная",L"Календарь",L"Погода",L"Система",L"Файлы",L"Текст песни",L"Bluetooth",L"Качество воздуха",L"Загрузки",L"Буфер обмена",L"Интернет",L"Настройки",L"Осадки",L"",L"Телефоны"};
+ const wchar_t* labels[]={UiPair(L"Главная",L"Home"),UiPair(L"Календарь",L"Calendar"),UiPair(L"Погода",L"Weather"),UiPair(L"Система",L"System"),UiPair(L"Файлы",L"Files"),UiPair(L"Текст песни",L"Lyrics"),L"Bluetooth",UiPair(L"Качество воздуха",L"Air quality"),UiPair(L"Загрузки",L"Downloads"),UiPair(L"Буфер обмена",L"Clipboard"),UiPair(L"Интернет",L"Internet"),UiPair(L"Настройки",L"Settings"),UiPair(L"Осадки",L"Precipitation"),L"",UiPair(L"Телефоны",L"Phones")};
  struct Layout{std::vector<int> items{std::begin(defaults),std::end(defaults)};unsigned hidden=0;};
  std::shared_ptr<const Layout> current=std::make_shared<Layout>();
  auto read(){return std::atomic_load(&current);}
@@ -9427,25 +9436,25 @@ std::atomic<bool> remember{false};
  constexpr UINT base=29000;
  void menu(HMENU root,const Settings& s){
     auto cfg=read();auto main=CreatePopupMenu();if(!main)return;
-    AppendMenuW(main,MF_STRING|(home==0?MF_CHECKED:0),31100,L"Открывать часы первыми");
-    AppendMenuW(main,MF_STRING|(remember?MF_CHECKED:0),31120,L"Запоминать последний виджет");
+    AppendMenuW(main,MF_STRING|(home==0?MF_CHECKED:0),31100,UiPair(L"Открывать часы первыми",L"Open clock first"));
+    AppendMenuW(main,MF_STRING|(remember?MF_CHECKED:0),31120,UiPair(L"Запоминать последний виджет",L"Remember last widget"));
     AppendMenuW(main,MF_SEPARATOR,0,nullptr);
     int pos=0;
     for(int id:cfg->items){
       bool on=!(cfg->hidden&(1u<<id)),allowed=enabled(s,id);
       auto sub=CreatePopupMenu();
-      AppendMenuW(sub,MF_STRING|(on?MF_CHECKED:0),base+id,L"Показывать");
-        AppendMenuW(sub,MF_STRING|(!on||!allowed?MF_GRAYED:0)|(home==id?MF_CHECKED:0),31100+id,L"Сделать главным");
+      AppendMenuW(sub,MF_STRING|(on?MF_CHECKED:0),base+id,UiPair(L"Показывать",L"Show"));
+        AppendMenuW(sub,MF_STRING|(!on||!allowed?MF_GRAYED:0)|(home==id?MF_CHECKED:0),31100+id,UiPair(L"Сделать главным",L"Set as home"));
       AppendMenuW(sub,MF_SEPARATOR,0,nullptr);
-      AppendMenuW(sub,MF_STRING|(pos==0?MF_GRAYED:0),base+100+id,L"Переместить выше");
-      AppendMenuW(sub,MF_STRING|(pos==int(cfg->items.size())-1?MF_GRAYED:0),base+200+id,L"Переместить ниже");
-      AppendMenuW(sub,MF_STRING|(pos==0?MF_GRAYED:0),base+300+id,L"После главной");
-      AppendMenuW(sub,MF_STRING,base+400+id,L"Переместить в конец");
-      std::wstring title=std::to_wstring(++pos)+L".  "+labels[id]+(!allowed?L" · выкл. в настройках":!on?L" · скрыт":L"");
+      AppendMenuW(sub,MF_STRING|(pos==0?MF_GRAYED:0),base+100+id,UiPair(L"Переместить выше",L"Move up"));
+      AppendMenuW(sub,MF_STRING|(pos==int(cfg->items.size())-1?MF_GRAYED:0),base+200+id,UiPair(L"Переместить ниже",L"Move down"));
+      AppendMenuW(sub,MF_STRING|(pos==0?MF_GRAYED:0),base+300+id,UiPair(L"После главной",L"After home"));
+      AppendMenuW(sub,MF_STRING,base+400+id,UiPair(L"Переместить в конец",L"Move to end"));
+      std::wstring title=std::to_wstring(++pos)+L".  "+labels[id]+(!allowed?UiPair(L" · выкл. в настройках",L" · disabled in settings"):!on?UiPair(L" · скрыт",L" · hidden"):L"");
       AppendMenuW(main,MF_POPUP|(on&&allowed?MF_CHECKED:0),reinterpret_cast<UINT_PTR>(sub),title.c_str());
     }
-    AppendMenuW(main,MF_SEPARATOR,0,nullptr);AppendMenuW(main,MF_STRING,base+500,L"Восстановить порядок и видимость");
-    AppendMenuW(root,MF_POPUP,reinterpret_cast<UINT_PTR>(main),L"Виджеты и главная");
+    AppendMenuW(main,MF_SEPARATOR,0,nullptr);AppendMenuW(main,MF_STRING,base+500,UiPair(L"Восстановить порядок и видимость",L"Restore order and visibility"));
+    AppendMenuW(root,MF_POPUP,reinterpret_cast<UINT_PTR>(main),UiPair(L"Виджеты и главная",L"Widgets and home"));
  }
  bool apply(UINT cmd){
     if(cmd<base||cmd>base+500)return false;
@@ -9835,13 +9844,7 @@ UiLanguage LanguageFromTag(std::wstring_view tag) {
 }
 
 // Resolves the "auto" language setting from the user's Windows UI language.
-UiLanguage DetectSystemLanguage() {
-    wchar_t name[LOCALE_NAME_MAX_LENGTH] = {};
-    if (GetUserDefaultLocaleName(name, ARRAYSIZE(name)) > 0) {
-        return LanguageFromTag(name);
-    }
-    return UiLanguage::English;
-}
+UiLanguage DetectSystemLanguage() {return uiRussian?UiLanguage::Russian:UiLanguage::English;}
 
 // ── Clock / date presentation (#61) ──────────────────────────────────────────
 
@@ -9879,7 +9882,7 @@ std::wstring FormatIslandDate(const SYSTEMTIME& local, const std::wstring& custo
     wchar_t buffer[128] = {};
 
     if (!customFormat.empty()) {
-        if (GetDateFormatEx(g_uiLanguage.load()==static_cast<int>(UiLanguage::Russian) ? L"ru-RU" : LOCALE_NAME_USER_DEFAULT, 0, &local, customFormat.c_str(), buffer,
+        if (GetDateFormatEx(g_uiLanguage.load()==static_cast<int>(UiLanguage::Russian) ? L"ru-RU" : L"en-US", 0, &local, customFormat.c_str(), buffer,
                             ARRAYSIZE(buffer), nullptr) > 0) {
             return buffer;
         }
@@ -9887,7 +9890,7 @@ std::wstring FormatIslandDate(const SYSTEMTIME& local, const std::wstring& custo
         // nothing at all.
     }
 
-    if (GetDateFormatEx(g_uiLanguage.load()==static_cast<int>(UiLanguage::Russian) ? L"ru-RU" : LOCALE_NAME_USER_DEFAULT, 0, &local, fallbackPattern, buffer,
+    if (GetDateFormatEx(g_uiLanguage.load()==static_cast<int>(UiLanguage::Russian) ? L"ru-RU" : L"en-US", 0, &local, fallbackPattern, buffer,
                         ARRAYSIZE(buffer), nullptr) > 0) {
         return buffer;
     }
@@ -11361,9 +11364,9 @@ void LoadSettings() {
 
     // ── Clock / date presentation (#61) ──────────────────────────────────────
     next.showSeconds = Wh_GetIntSetting(L"Modules.ShowSeconds") != 0;
-    const std::wstring clockMode = GetStringSettingCopy(L"Modules.ClockFormat");
-    next.clockFollowSystem = clockMode.empty() || EqualsNoCase(clockMode, L"system");
-    next.use24HourClock = EqualsNoCase(clockMode, L"24h");
+    next.clockFollowSystem = true;
+    wchar_t systemClock[4]{};
+    next.use24HourClock=GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT,LOCALE_ITIME,systemClock,4)>0&&systemClock[0]==L'1';
     next.dateFormat = GetStringSettingCopy(L"Modules.DateFormat");
     next.dateFirst = Wh_GetIntSetting(L"Modules.DateFirst") != 0;
     const std::wstring firstDay = GetStringSettingCopy(L"Modules.FirstDayOfWeek");
@@ -11378,13 +11381,8 @@ void LoadSettings() {
 
     // ── Localization (#35) ───────────────────────────────────────────────────
     {
-        std::wstring langTag = GetStringSettingCopy(L"Modules.Language");
-        if (langTag.empty()) {
-            langTag = L"auto";
-        }
-        next.language = langTag;
-        const UiLanguage resolved = EqualsNoCase(langTag, L"auto") ? DetectSystemLanguage()
-                                                                  : LanguageFromTag(langTag);
+        next.language = uiRussian?L"ru":L"en";
+        const UiLanguage resolved = DetectSystemLanguage();
         g_uiLanguage.store(static_cast<int>(resolved), std::memory_order_relaxed);
     }
 
@@ -13194,7 +13192,7 @@ std::wstring FriendlyMediaSourceName(std::wstring_view source) {
     if (lower.find(L"firefox") != std::wstring::npos) return L"Firefox";
     if (lower.find(L"vlc") != std::wstring::npos) return L"VLC";
     if (lower.find(L"wmplayer") != std::wstring::npos) return L"Windows Media";
-    if (lower.find(L"zune") != std::wstring::npos || lower.find(L"media") != std::wstring::npos) return L"Медиаплеер";
+    if (lower.find(L"zune") != std::wstring::npos || lower.find(L"media") != std::wstring::npos) return UiPair(L"Медиаплеер",L"Media player");
 
     std::wstring text(source);
     const size_t bang = text.find(L'!');
@@ -13511,6 +13509,14 @@ PixelsRef FindAppIconByName(const std::wstring& appName, UINT size) {
     return pixels;
 }
 
+template<typename Op> auto AwaitMedia(Op op){
+    if(op.wait_for(std::chrono::milliseconds(2200))==winrt::Windows::Foundation::AsyncStatus::Started){
+        try{op.Cancel();}catch(...){}
+        throw winrt::hresult_error(E_ABORT);
+    }
+    return op.GetResults();
+}
+
 std::vector<uint8_t> ReadWinRtStreamBytes(
     const winrt::Windows::Storage::Streams::IRandomAccessStreamReference& reference) {
     std::vector<uint8_t> bytes;
@@ -13518,7 +13524,7 @@ std::vector<uint8_t> ReadWinRtStreamBytes(
         return bytes;
     }
 
-    auto stream = reference.OpenReadAsync().get();
+    auto stream = AwaitMedia(reference.OpenReadAsync());
     if (!stream) {
         return bytes;
     }
@@ -13530,7 +13536,7 @@ std::vector<uint8_t> ReadWinRtStreamBytes(
 
     const uint32_t size = static_cast<uint32_t>(size64);
     winrt::Windows::Storage::Streams::DataReader reader(stream.GetInputStreamAt(0));
-    reader.LoadAsync(size).get();
+    AwaitMedia(reader.LoadAsync(size));
     bytes.resize(size);
     reader.ReadBytes(winrt::array_view<uint8_t>(bytes.data(), bytes.data() + bytes.size()));
     return bytes;
@@ -13585,16 +13591,19 @@ winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSession Select
     } catch (...) {
     }
 
-    // The user picked a source (dock / menu): follow it, playing or not.
-    if (!preferredAumid.empty()) {
-        try {
-            for (auto const& candidate : manager.GetSessions()) {
-                if (preferredAumid == candidate.SourceAppUserModelId().c_str()) {
-                    return candidate;
-                }
+    // Electron can leave a paused duplicate behind. Prefer the live session.
+    if(!preferredAumid.empty()){
+        decltype(current) paused{nullptr};
+        try{
+            for(auto const& candidate:manager.GetSessions()){
+                try{
+                    if(preferredAumid!=candidate.SourceAppUserModelId().c_str())continue;
+                    if(sessionIsPlaying(candidate))return candidate;
+                    if(!paused||candidate==current)paused=candidate;
+                }catch(...){}
             }
-        } catch (...) {
-        }
+        }catch(...){}
+        if(paused)return paused;
     }
 
     if (sessionIsPlaying(current)) {
@@ -13626,7 +13635,49 @@ std::wstring MediaSourceDisplayName(const std::wstring& aumid) {
     return name.empty() ? std::wstring(Loc(L"Media")) : name;
 }
 
+// Only the two dedicated music apps participate. Keep generic media sessions untouched.
+struct MusicPair {
+    using Session=winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSession;
+    using Status=winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus;
+    Session sessions[3]={nullptr,nullptr,nullptr};
+    winrt::event_token tokens[3]{};
+    ULONGLONG retryAt=0;
+    int previousWinner=0;
+    void watch(int app,const Session& s){
+        if(sessions[app]==s)return;
+        if(sessions[app])try{sessions[app].PlaybackInfoChanged(tokens[app]);}catch(...){}
+        sessions[app]=nullptr;
+        if(s)try{
+            tokens[app]=s.PlaybackInfoChanged([](auto const&,auto const&){
+                if(g_mediaRefreshEvent)SetEvent(g_mediaRefreshEvent);
+            });
+            sessions[app]=s;
+        }catch(...){}
+    }
+    void reset(){watch(1,nullptr);watch(2,nullptr);}
+    void enforce(const Session* live,const uint64_t* started){
+        for(int i=1;i<=2;++i)watch(i,live[i]);
+        if(!started[1]||!started[2]||!live[1]||!live[2]){
+            previousWinner=0;return;
+        }
+        int winner=started[1]>started[2]?1:2,other=3-winner;
+        if(winner==previousWinner&&GetTickCount64()<retryAt)return;
+        previousWinner=winner;retryAt=GetTickCount64()+3500;
+        try{
+            auto old=live[other].GetPlaybackInfo();
+            if(old.PlaybackStatus()!=Status::Playing||!old.Controls().IsPauseEnabled()||
+               live[winner].GetPlaybackInfo().PlaybackStatus()!=Status::Playing)return;
+            // Pause only. A toggle could restart a player that just stopped.
+            if(AwaitMedia(live[other].TryPauseAsync())){
+                g_fastMediaUntil=GetTickCount64()+800;
+                if(g_mediaRefreshEvent)SetEvent(g_mediaRefreshEvent);
+            }
+        }catch(...){}
+    }
+};
+
 struct MediaSourceTracker {
+    MusicPair music;
     // Auto mode / dock pick bookkeeping (see ChooseMediaSourceAumid).
     std::unordered_map<std::wstring, bool> wasPlaying;      // playing state at the previous poll
     std::unordered_map<std::wstring, uint64_t> startedSeq;  // when each source last STARTED playing (higher = newer)
@@ -13645,16 +13696,20 @@ bool CollectMediaSources(
     using PlaybackStatus =
         winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus;
 
+    MusicPair::Session players[3]={nullptr,nullptr,nullptr};
     std::vector<std::pair<std::wstring, bool>> live;  // AUMID, playing
     try {
         for (auto const& session : manager.GetSessions()) {
-            std::wstring aumid = session.SourceAppUserModelId().c_str();
+            std::wstring aumid;
+            try{aumid=session.SourceAppUserModelId().c_str();}catch(...){continue;}
             if (aumid.empty()) continue;
             bool playing = false;
             try {
                 playing = session.GetPlaybackInfo().PlaybackStatus() == PlaybackStatus::Playing;
             } catch (...) {
             }
+            int service=PlayerLaunch::service(aumid);
+            if(service&&(playing||!players[service]))players[service]=session;
             auto it = std::find_if(live.begin(), live.end(),
                                    [&](const auto& e) { return e.first == aumid; });
             if (it != live.end()) {
@@ -13709,6 +13764,14 @@ bool CollectMediaSources(
             tracker.startedSeq[id] = ++tracker.seqCounter;
         }
     }
+
+    uint64_t startedAt[3]{};
+    for(const auto& entry:live)if(entry.second){
+        int app=PlayerLaunch::service(entry.first);
+        if(app)startedAt[app]=tracker.startedSeq[entry.first];
+    }
+    if(CurrentSettings()->media)tracker.music.enforce(players,startedAt);
+    else tracker.music.reset();
 
     // Stable order: new sources go on the end, vanished ones drop out.
     tracker.order.erase(
@@ -13826,12 +13889,46 @@ std::wstring ChooseMediaSourceAumid(MediaSourceTracker& tracker, const std::wstr
 namespace PlayerLaunch {
  PixelsRef icons[3];
  std::atomic<bool> ready{false};
+ PixelsRef bundled(int app){
+    auto module=GetModuleHandleW(nullptr);
+    auto res=FindResourceW(module,MAKEINTRESOURCEW(100+app),RT_RCDATA);
+    if(!res)return {};
+    const auto size=SizeofResource(module,res);
+    auto raw=static_cast<const uint8_t*>(LockResource(LoadResource(module,res)));
+    BitmapPixels decoded;
+    if(!raw||!size||!DecodeImageBytesToPixels(std::vector<uint8_t>(raw,raw+size),&decoded))return {};
+    return PixelsRef(std::move(decoded));
+ }
  void loadIcons(){
-    icons[1]=AppIconFromAumid(L"SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify",64);
-    icons[2]=AppIconFromAumid(L"ru.yandex.desktop.music",64);
+    icons[1]=bundled(1);icons[2]=bundled(2);
+    if(!icons[1])icons[1]=AppIconFromAumid(L"SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify",64);
+    if(!icons[2])icons[2]=AppIconFromAumid(L"ru.yandex.desktop.music",64);
     if(!icons[1])icons[1]=FindMediaSourceIcon(L"Spotify.exe");
     if(!icons[2])icons[2]=FindMediaSourceIcon(L"Яндекс Музыка.exe");
     ready=true;g_contentDirty=true;
+ }
+}
+std::atomic<int> yandexRepeat{-1};
+std::atomic<ULONGLONG> repeatAt{0};
+namespace YandexBridge {
+ std::mutex mu;
+ MediaSnapshot last;
+ ULONGLONG received=0;
+ void receive(const COPYDATASTRUCT& d){
+    if(d.dwData!=106||!d.lpData||d.cbData<4||d.cbData>1024||d.cbData%2)return;
+    std::wstring text((const wchar_t*)d.lpData,d.cbData/2);
+    MediaSnapshot m;
+    if(text[0]==L'1'||text[0]==L'0'){
+        m.title=text.substr(1);
+        m.viaYandexUI=m.available=!m.title.empty();
+        m.playing=text[0]==L'1';
+        m.sourceAppUserModelId=L"ru.yandex.desktop.music";
+        m.sourceName=UiPair(L"Яндекс Музыка",L"Yandex Music");
+        m.sourceBadge=UiPair(L"Я",L"Y");
+    }
+    std::lock_guard guard(mu);
+    last=std::move(m);received=GetTickCount64();
+    if(g_mediaRefreshEvent)SetEvent(g_mediaRefreshEvent);
  }
 }
 DWORD WINAPI MediaThreadProc(void*) {
@@ -13850,21 +13947,37 @@ DWORD WINAPI MediaThreadProc(void*) {
             watched=nullptr;}
     };
     bool loggedUnavailable = false;
-    int64_t pendingSeekBaseline = -1;  // guards against bogus "went backwards" readings
     MediaSourceTracker sourceTracker;
+    ULONGLONG rebindAt=0,probeAt=0;
+    winrt::event_token sessionsToken{};
+    auto disconnect=[&]{
+        detachMedia();
+        sourceTracker.music.reset();
+        if(manager&&sessionsToken.value)try{manager.SessionsChanged(sessionsToken);}catch(...){}
+        sessionsToken={};manager=nullptr;
+    };
+    unsigned misses=0;
+    int64_t pendingSeekBaseline = -1;  // guards against bogus "went backwards" readings
     ULONGLONG pendingSeekBaselineTickCount = 0;
 
     double nextArtCheck = 0.0;
     double artSettleUntil = 0.0;
     std::vector<uint8_t> lastThumbnail;
     while (WaitForSingleObject(g_stopEvent, 0) == WAIT_TIMEOUT) {
+        const unsigned readRevision=seekRevision.load();
         MediaSnapshot next;
         std::vector<MediaSourceInfo> newSources;
         bool gotSources = false;
 
         try {
             if (!manager) {
-                manager = Manager::RequestAsync().get();
+                manager = AwaitMedia(Manager::RequestAsync());
+                rebindAt=GetTickCount64()+15000;
+                if(manager)try{
+                    sessionsToken=manager.SessionsChanged([](auto const&,auto const&){
+                        if(g_mediaRefreshEvent)SetEvent(g_mediaRefreshEvent);
+                    });
+                }catch(...){}
             }
 
             if (manager) {
@@ -13883,10 +13996,18 @@ DWORD WINAPI MediaThreadProc(void*) {
                     }catch(...){} // polling remains available
                 }
                 if (session) {
-                    auto properties = session.TryGetMediaPropertiesAsync().get();
+                    auto properties = AwaitMedia(session.TryGetMediaPropertiesAsync());
+                    if(!properties)throw winrt::hresult_error(E_FAIL);
                     auto playback = session.GetPlaybackInfo();
                     auto timeline = session.GetTimelineProperties();
 
+                    try{
+                        using Mode=winrt::Windows::Media::MediaPlaybackAutoRepeatMode;
+                        if(playback.Controls().IsRepeatEnabled()){
+                            auto mode=playback.AutoRepeatMode();
+                            if(mode)next.repeat=mode.Value()==Mode::Track?2:mode.Value()==Mode::List?1:0;
+                        }
+                    }catch(...){}
                     next.available = true;
                     next.playing = playback.PlaybackStatus() == PlaybackStatus::Playing;
                     next.title = properties.Title().c_str();
@@ -14116,17 +14237,49 @@ DWORD WINAPI MediaThreadProc(void*) {
                 }
             }
         } catch (...) {
-            manager = nullptr;
+            disconnect();
             if (!loggedUnavailable) {
                 Wh_Log(L"WinRT media session unavailable; media module will fall back to idle.");
                 loggedUnavailable = true;
             }
         }
 
+        const auto stamp=GetTickCount64();
+        const bool incomplete=!next.available||next.title.empty();
+        if((incomplete||!gotSources||!next.playing)&&stamp>=rebindAt){
+            disconnect();
+        }
+        auto fixedSource=GetPreferredMediaSource();
+        if((incomplete||(!next.playing&&!PlayerLaunch::matches(2,next.sourceAppUserModelId)))&&
+           (fixedSource.empty()||PlayerLaunch::matches(2,fixedSource))&&
+           (sourceTracker.dockOverride.empty()||PlayerLaunch::matches(2,sourceTracker.dockOverride))){
+            if(stamp>=probeAt){probeAt=stamp+3600;Assist::send(36);}
+            std::lock_guard guard(YandexBridge::mu);
+            auto& backup=YandexBridge::last;
+            if(stamp<YandexBridge::received+5400&&backup.available&&
+               (backup.playing||(!next.playing&&incomplete&&(!next.available||PlayerLaunch::matches(2,next.sourceAppUserModelId))))){
+                const bool nativeYandex=std::any_of(newSources.begin(),newSources.end(),[](const auto& src){return PlayerLaunch::matches(2,src.aumid);});
+                if(incomplete||!nativeYandex){next=backup;next.sourceIcon=PlayerLaunch::icons[2];}
+            }
+        }
+        if(next.available&&!next.title.empty())misses=0;
+        else if(misses<2){
+            ++misses;
+            std::lock_guard lock(g_stateMutex);
+            if(g_state.media.available)next=g_state.media;
+        }
         bool trackJustChanged = false;
         {
             std::lock_guard lock(g_stateMutex);
 
+            if(next.available&&next.title==g_state.media.title&&next.sourceAppUserModelId==g_state.media.sourceAppUserModelId&&
+                (readRevision!=seekRevision.load()||stamp<seekGraceUntil.load())){
+                next.positionTicks=g_state.media.positionTicks;
+                next.lastUpdatedTicks=g_state.media.lastUpdatedTicks;
+                pendingSeekBaseline=-1;
+            }
+            if(next.repeat!=g_state.media.repeat||next.available!=g_state.media.available||next.playing!=g_state.media.playing||next.title!=g_state.media.title||next.viaYandexUI!=g_state.media.viaYandexUI)
+                g_contentDirty=true;
             // A switch the user asked for is not a "new track": it must not auto-expand
             // the island or open the 5s recentTrackChange window.
             const bool userSourceSwitch =
@@ -14171,8 +14324,7 @@ DWORD WINAPI MediaThreadProc(void*) {
         HANDLE mediaWaits[2] = {g_stopEvent, g_mediaRefreshEvent};
         WaitForMultipleObjects(g_mediaRefreshEvent ? 2 : 1, mediaWaits, FALSE, GetTickCount64()<g_fastMediaUntil.load()?120:1500);
     }
-    detachMedia();
-    manager=nullptr;
+    disconnect();
 
     winrt::uninit_apartment();
     return 0;
@@ -14496,7 +14648,7 @@ DWORD WINAPI NotificationThreadProc(void*) {
                             }
 
                             if (snapshot.title.empty()) {
-                                snapshot.title = snapshot.app.empty() ? L"Новое уведомление" : snapshot.app;
+                                snapshot.title = snapshot.app.empty() ? UiPair(L"Новое уведомление",L"New notification") : snapshot.app;
                             }
                             if (!snapshot.body.empty()) {
                                 snapshot.title += L" - " + snapshot.body;
@@ -15113,7 +15265,7 @@ void HandleBluetoothDisconnected(
         }
     }
     if (name.empty()) {
-        name = L"Устройство Bluetooth";
+        name = UiPair(L"Устройство Bluetooth",L"Bluetooth device");
     }
 
     Wh_Log(L"Bluetooth: disconnected - %s", name.c_str());
@@ -15621,6 +15773,75 @@ std::atomic<bool> requestTest{false},autoMeter{false};
 HANDLE meterWake=nullptr;
 std::atomic<int> hoverAction{-1};
 }
+void ForceForeground(HWND);
+namespace CityPicker {
+ struct Place {std::wstring name,region,key;};
+ struct View {std::wstring query,status;std::vector<Place> rows;int page=0;bool busy=false;};
+ std::mutex mu;
+ View data;
+ unsigned revision=0;
+ std::atomic<bool> active{false};
+ HANDLE wake=nullptr,worker=nullptr;
+ HWND previous=nullptr;
+ void dirty(){g_contentDirty=true;g_forceFullPaint=true;}
+ void close(){
+    if(!active.exchange(false))return;
+    {std::lock_guard guard(mu);++revision;data={};}
+    SetWindowLongPtrW(g_hwnd,GWL_EXSTYLE,GetWindowLongPtrW(g_hwnd,GWL_EXSTYLE)|WS_EX_NOACTIVATE);
+    if(GetForegroundWindow()==g_hwnd&&previous&&IsWindow(previous))SetForegroundWindow(previous);
+    previous=nullptr;dirty();
+ }
+ void open(){
+    {std::lock_guard guard(mu);data={};++revision;}
+    previous=GetForegroundWindow();active=true;
+    SetWindowLongPtrW(g_hwnd,GWL_EXSTYLE,GetWindowLongPtrW(g_hwnd,GWL_EXSTYLE)&~LONG_PTR(WS_EX_NOACTIVATE));
+    ForceForeground(g_hwnd);dirty();
+ }
+ void save(const std::wstring& key){
+    if(RegSetKeyValueW(HKEY_CURRENT_USER,cfgKey,L"Modules.WeatherCity",REG_SZ,key.c_str(),DWORD((key.size()+1)*sizeof(wchar_t)))){
+        std::lock_guard guard(mu);data.status=UiPair(L"Не удалось сохранить",L"Could not save");dirty();return;
+    }
+    LoadSettings();close();g_layoutDirty=true;
+ }
+ void submit(){
+    std::lock_guard guard(mu);
+    if(data.busy)return;
+    data.rows.clear();data.page=0;
+    if(data.query.find_first_not_of(L" ")==std::wstring::npos||data.query.size()<2)data.status=UiPair(L"Введите минимум две буквы",L"Enter at least two letters");
+    else if(!worker)data.status=UiPair(L"Поиск недоступен",L"Search unavailable");
+    else{data.status=UiPair(L"Ищем город…",L"Searching…");data.busy=true;++revision;SetEvent(wake);}
+    dirty();
+ }
+ void input(wchar_t ch){
+    if(ch==13){submit();return;}
+    std::lock_guard guard(mu);
+    if(ch==8){if(!data.query.empty())data.query.pop_back();}
+    else if(ch>=32&&ch!=127&&data.query.size()<48)data.query+=ch;
+    else return;
+    ++revision;data.busy=false;data.rows.clear();data.page=0;data.status.clear();dirty();
+ }
+ void click(float x,float y){
+    if(x<22||x>352)return;
+    if(y>=10&&y<40){
+        if(x<86)close();
+        else if(x>=203)save(L"");
+        return;
+    }
+    if(y>=42&&y<72){if(x>=279)submit();else ForceForeground(g_hwnd);return;}
+    if(y<75||y>=165)return;
+    std::wstring key;
+    {
+        std::lock_guard guard(mu);
+        if(x>=316&&data.rows.size()>3){data.page=(data.page+1)%((data.rows.size()+2)/3);dirty();return;}
+        int i=data.page*3+int(y-75)/30;
+        if(i>=int(data.rows.size()))return;
+        key=data.rows[i].key;
+    }
+    save(key);
+ }
+ DWORD WINAPI run(void*);
+}
+
 namespace Panel {
  struct Entry {std::wstring name;int cmd,flags;};
  struct View {std::wstring title;std::vector<Entry> rows;int page=0,pages=1;WORD gen=0;};
@@ -15628,11 +15849,10 @@ namespace Panel {
  auto read(){return std::atomic_load(&current);}
  // All navigation and menu generation runs on the message thread.
  std::vector<int> path,history;
- ULONGLONG confirmOff=0;
  int page=0,kind=3,slot=-1,status=0,aiState=0;
  void publish(std::shared_ptr<const View> v){std::atomic_store(&current,std::move(v));g_contentDirty=true;g_forceFullPaint=true;}
  void rebuild(HMENU root,WORD gen){
-    auto v=std::make_shared<View>();v->gen=gen;v->title=kind==4?L"Виджеты":L"Настройки";
+    auto v=std::make_shared<View>();v->gen=gen;v->title=kind==4?UiPair(L"Виджеты",L"Widgets"):UiPair(L"Настройки",L"Settings");
     HMENU menu=root;
     for(int index:path){
         auto child=GetSubMenu(menu,index);
@@ -15650,12 +15870,12 @@ namespace Panel {
         v->rows.push_back({name,m.hSubMenu?i:int(m.wID),flags});
     }
     if(path.empty()&&kind==3){
-        bool ai=Wh_GetIntValue(L"LayoutAI",0)!=0;
-        v->rows.insert(v->rows.begin(),{ai?(aiState==1?L"Gemini · запрос…":aiState==2?L"Gemini · ответ в кэше":aiState==3?L"Gemini · применено":aiState==4?L"Gemini · нет связи":aiState==5?L"Gemini · выбор отклонён":L"Gemini вкл. · локальный выбор"):L"ИИ · отправлять схему в Gemini", -2, ai?4:0});
-        if(ai)v->rows.push_back({GetTickCount64()<confirmOff?L"Подтвердить отключение ИИ":L"Отключить Gemini…",-6,0});
-        v->rows.push_back({L"Вернуть Unbounded и Liquid Glass",-5,0});
-        v->rows.push_back({L"Телефоны · KDE Connect",-3,0});
-        v->rows.push_back({status==1?L"Проверяем обновления…":status==2?L"Версия актуальна · 1.0.5":status==3?L"Ошибка обновления · повторить":L"Проверить обновления",-4,status==1?4:0});
+        bool ai=Wh_GetIntValue(L"PersonalGemini",0)!=0;
+        v->rows.insert(v->rows.begin(),{ai?(aiState==1?UiPair(L"Gemini · запрос…",L"Gemini · requesting…"):aiState==2?UiPair(L"Gemini · кэш",L"Gemini · cached"):aiState==3?UiPair(L"Gemini · применено",L"Gemini · applied"):aiState==4?UiPair(L"Gemini · локальный резерв",L"Gemini · local fallback"):UiPair(L"Gemini · личный ключ",L"Gemini · personal key")):UiPair(L"Локально · подключить Gemini",L"Local · connect Gemini"), -2,0});
+        v->rows.insert(v->rows.begin(),{UiPair(L"Местоположение · погода",L"Weather location"),-7,0});
+        v->rows.push_back({UiPair(L"Вернуть Unbounded и Liquid Glass",L"Restore Unbounded and Liquid Glass"),-5,0});
+        v->rows.push_back({UiPair(L"Телефоны · KDE Connect",L"Phones · KDE Connect"),-3,0});
+        v->rows.push_back({status==1?UiPair(L"Проверяем обновления…",L"Checking for updates…"):status==2?UiPair(L"Версия актуальна · 1.0.6",L"Up to date · 1.0.6"):status==3?UiPair(L"Ошибка обновления · повторить",L"Update failed · retry"):UiPair(L"Проверить обновления",L"Check for updates"),-4,status==1?4:0});
     }
     v->pages=std::max(1,int(v->rows.size()+3)/4);
     v->page=page=std::clamp(page,0,v->pages-1);
@@ -15672,6 +15892,7 @@ namespace Panel {
 
 namespace Deck {
 int action(int card,float x,float y) {
+    if(card==11&&!Panel::read()&&x>=166&&x<=352&&y>=9&&y<40)return 7;
     if(card==11&&Panel::read())return Panel::hit(x,y);
     if(card==10 && x>=211&&x<347&&y>=136&&y<165)return 6;
     if(card!=11 || x<22 || x>=352 || (x>=183 && x<191) || y<40 || y>=162)return -1;
@@ -15705,12 +15926,13 @@ bool readResult(){
  if(!ok||!FileTimeToLocalFileTime(&stamp,&local)||!FileTimeToSystemTime(&local,&dt))return false;
  double down=0,up=0,ping=0;
  if(sscanf(raw,"%lf %lf %lf",&down,&up,&ping)!=3||!(down>0&&down<=1e6&&up>0&&up<=1e6&&ping>=0&&ping<=1e6))return false;
- wchar_t time[48];swprintf_s(time,L"%02d.%02d · %02d:%02d",dt.wDay,dt.wMonth,dt.wHour,dt.wMinute);
+ wchar_t time[80];swprintf_s(time,L"%02d.%02d · %s",dt.wDay,dt.wMonth,FormatIslandTime(dt,true,false,false).c_str());
  std::lock_guard g(mu);model.down=down;model.up=up;model.ping=int(std::round(ping));model.at=time;
  return true;
 }
 // Separate from overlay routing and auto-hide. Called only at a scheduled
 // boundary and during an automatic test. Keep Steam games protected on Alt+Tab.
+std::atomic<bool> meterPaused{false};
 bool meterGameActive(){
     if(readInt(L"Software\\Valve\\Steam",L"RunningAppID",0)!=0)return true;
     QUERY_USER_NOTIFICATION_STATE state{};
@@ -15844,9 +16066,9 @@ struct KdeBus {
  }
 };
 std::wstring clockAt(double sampled){
- if(sampled<0)return L"Нет данных";
+ if(sampled<0)return UiPair(L"Нет данных",L"No data");
  auto stamp=std::time(nullptr)-static_cast<time_t>(std::max(0.,NowSeconds()-sampled));
- std::tm t{};localtime_s(&t,&stamp);wchar_t b[20];swprintf_s(b,L"%02d:%02d",t.tm_hour,t.tm_min);return b;
+ std::tm t{};localtime_s(&t,&stamp);SYSTEMTIME local{};local.wHour=t.tm_hour;local.wMinute=t.tm_min;return FormatIslandTime(local,true,false,false);
 }
 
 struct KdeRow {
@@ -15913,14 +16135,14 @@ int precipitation(const WeatherSnapshot&w){
   if(h.precipMm>=.1||std::max(h.chanceRain,h.chanceSnow)>=50)return i;
  }return -1;
 }
-std::wstring hour(int mins){wchar_t t[16];swprintf_s(t,L"%02d:%02d",mins/60%24,mins%60);return t;}
+std::wstring hour(int mins){SYSTEMTIME t{};t.wHour=mins/60%24;t.wMinute=mins%60;return FormatIslandTime(t,true,false,false);}
 void rainAlert(const WeatherSnapshot&w){
  int idx=precipitation(w);static double last=-1e6;
  if(!CurrentSettings()->notificationBanners||idx!=0||NowSeconds()-last<3*3600||g_isDnDActive.load()||g_isFullscreen.load())return;
  std::lock_guard g(g_stateMutex);
  if(g_state.notification.active&&g_state.notification.expiresAt>NowSeconds())return;
- auto &n=g_state.notification;n=NotificationSnapshot{};n.active=true;n.app=L"Прогноз · "+w.city;
- n.title=std::wstring(w.hours[0].tempC<=0?L"Возможен снег к ":L"Возможны осадки к ")+hour(w.hours[0].minutes);
+ auto &n=g_state.notification;n=NotificationSnapshot{};n.active=true;n.app=UiPair(L"Прогноз · ",L"Forecast · ")+w.city;
+ n.title=std::wstring(w.hours[0].tempC<=0?UiPair(L"Возможен снег к ",L"Snow possible by "):UiPair(L"Возможны осадки к ",L"Precipitation possible by "))+hour(w.hours[0].minutes);
  n.expiresAt=NowSeconds()+6;last=NowSeconds();g_layoutDirty=true;
 }
 
@@ -15930,7 +16152,9 @@ namespace Deck {
 void click(int card,float x,float y){
  auto inside=[&](float l,float t,float w,float h){return x>=l&&x<l+w&&y>=t&&y<t+h;};
  if(card==11){
+  if(CityPicker::active){CityPicker::click(x,y);return;}
   if(Panel::read()){Panel::click(action(card,x,y));return;}
+  if(action(card,x,y)==7){CityPicker::open();return;}
   switch(action(card,x,y)){
    case 0:Panel::open(3);break;
    case 1:Assist::send(20);break;
@@ -16086,7 +16310,7 @@ inline bool ParseWttr(const std::string& body, bool fahrenheit, int utcOffsetMin
         w->lat = NumberIn(area, "latitude", -90, 90, NAN);
         w->lon = NumberIn(area, "longitude", -180, 180, NAN);
     }
-    if (w->city.empty()) w->city = L"Местная погода";
+    if (w->city.empty()) w->city = UiPair(L"Местная погода",L"Local weather");
 
     const Json* days = root.Get("weather");
     if (const Json* today = First(days)) {
@@ -16231,8 +16455,14 @@ inline MeteoPlace ResolveMeteoPlace(const std::wstring& city) {
     if (cached.valid() && query == city && NowSeconds()-checked < (city.empty()?1800:86400)) return cached;
     MeteoPlace p;
 
+    if(city.starts_with(L"@")){
+        long x=0,y=0;auto end=city.find(L'|');
+        if(end!=city.npos&&swscanf_s(city.c_str(),L"@%ld,%ld",&x,&y)==2)
+            p={city.substr(end+1),x/100000.,y/100000.};
+        return p;
+    }
     if (city.empty()) {
-        const auto r=HttpGetEx(L"ipwho.is",L"/?lang=ru&fields=success,city,country_code,latitude,longitude",true,L"DynamicIsland/1.0",false);
+        const auto r=HttpGetEx(L"ipwho.is",UiPair(L"/?lang=ru&fields=success,city,country_code,latitude,longitude",L"/?lang=en&fields=success,city,country_code,latitude,longitude"),true,L"DynamicIsland/1.0",false);
         Json j;
         if (r.ok && r.status==200 && r.body.size()<65536 && SharedJson::ParseJson(r.body,&j)) {
             const auto* success=j.Get("success");
@@ -16250,7 +16480,7 @@ inline MeteoPlace ResolveMeteoPlace(const std::wstring& city) {
 
     } else {
         if(city.size()>120 || city.find_first_of(L"%&#?")!=std::wstring::npos) return p;
-        const auto path=std::wstring(L"/v1/search?count=1&language=ru&name=")+PercentEncodeUtf8(city);
+        const auto path=std::wstring(UiPair(L"/v1/search?count=1&language=ru&name=",L"/v1/search?count=1&language=en&name="))+PercentEncodeUtf8(city);
         const auto r=HttpGetEx(L"geocoding-api.open-meteo.com",path.c_str(),true,L"DynamicIsland/1.0",false);
         Json j;
         if (r.ok && r.status==200 && r.body.size()<65536 && SharedJson::ParseJson(r.body,&j)) {
@@ -16354,6 +16584,37 @@ inline bool FetchMeteo(const MeteoPlace& place, bool fahrenheit, WeatherSnapshot
 }
 
 }  // namespace WeatherData
+DWORD WINAPI CityPicker::run(void*){
+    HANDLE waits[]={g_stopEvent,wake};
+    while(WaitForMultipleObjects(2,waits,FALSE,INFINITE)==WAIT_OBJECT_0+1){
+        unsigned ticket;std::wstring q;
+        {std::lock_guard guard(mu);if(!data.busy)continue;ticket=revision;q=data.query;}
+        std::vector<Place> rows;bool ok=false;
+        try{
+            using namespace WeatherData;
+            auto path=UiPair(L"/v1/search?language=ru&count=9&name=",L"/v1/search?language=en&count=9&name=")+PercentEncodeUtf8(q);
+            auto r=HttpGetEx(L"geocoding-api.open-meteo.com",path.c_str(),true,L"LumaIsland/1.0",false);
+            Json j;
+            ok=r.ok&&r.status==200&&r.body.size()<65536&&SharedJson::ParseJson(r.body,&j);
+            if(auto list=ok?j.Get("results"):nullptr)for(auto& item:list->arr){
+                auto name=Text(item.Str("name"),40);
+                double lat=NumberIn(&item,"latitude",-90,90,NAN),lon=NumberIn(&item,"longitude",-180,180,NAN);
+                if(name.empty()||!SkyCore::Finite(lat)||!SkyCore::Finite(lon))continue;
+                auto country=Text(item.Str("country"),35),region=Text(item.Str("admin1"),45);
+                auto label=country+(region.empty()?L"":L" · "+region);
+                rows.push_back({name,label,L"@"+std::to_wstring(std::lround(lat*100000))+L","+std::to_wstring(std::lround(lon*100000))+L"|"+name});
+                if(rows.size()>=9)break;
+            }
+        }catch(...){ok=false;}
+        std::lock_guard guard(mu);
+        if(revision!=ticket)continue;
+        data.busy=false;data.rows=std::move(rows);
+        data.status=!ok?UiPair(L"Ошибка сети · повторите поиск",L"Network error · try again"):data.rows.empty()?UiPair(L"Город не найден",L"City not found"):L"";
+        dirty();
+    }
+    return 0;
+}
+
 
 // Weather thread: air quality for these coordinates, at most every 30 minutes (or when the place moved).
 // Only the rounded coordinates leave the PC.
@@ -16720,7 +16981,29 @@ std::vector<LyricsLine> ParseSyncedLyrics(const std::wstring& text) {
                     LyricsLine ll;
                     ll.timeMs = static_cast<int64_t>(minutes) * 60000 +
                                static_cast<int64_t>(seconds) * 1000 + fractionMs;
-                    ll.text = std::move(lyricText);
+                    // Enhanced LRC uses absolute <mm:ss.xxx> marks, sometimes a terminal end mark.
+                    if(!lyricText.empty() && lyricText.back()==L'\r') lyricText.pop_back();
+                    for(size_t p=0;p<lyricText.size();){
+                        if(lyricText[p]==L'<' && ll.words.size()<300){
+                            int m=0,s=0; wchar_t frac[4]={};
+                            auto close=lyricText.find(L'>',p+1);
+                            if(close!=std::wstring::npos && close-p<=11){
+                                auto tag=lyricText.substr(p+1,close-p-1);
+                                if(swscanf_s(tag.c_str(),L"%3d:%2d.%3l[0123456789]",&m,&s,frac,4u)==3 &&
+                                   m>=0 && s>=0 && s<60 && tag.find_first_not_of(L"0123456789:.")==std::wstring::npos){
+                                    int64_t ms=m*60000+s*1000+_wtoi(frac)*(wcslen(frac)==1?100:wcslen(frac)==2?10:1);
+                                    p=close+1;
+                                    while(p<lyricText.size() && lyricText[p]==L' ')ll.text+=lyricText[p++];
+                                    if(ms>=ll.timeMs && (ll.words.empty()||ms>ll.words.back().startMs)){
+                                        if(p==lyricText.size())ll.endMs=ms;
+                                        else ll.words.push_back({static_cast<uint32_t>(ll.text.size()),ms});
+                                    }
+                                    continue;
+                                }
+                            }
+                        }
+                        ll.text+=lyricText[p++];
+                    }
                     lines.push_back(std::move(ll));
                 }
             }
@@ -17865,14 +18148,16 @@ void ConsiderLyricsBody(const std::string& body, const std::wstring& wantTitle,
         std::string syncedRaw, plainRaw, nameRaw, artistRaw, fileRaw;
         const bool hasSynced = ExtractJsonStringField(c, "syncedLyrics", &syncedRaw) && !syncedRaw.empty();
         const bool hasPlain = ExtractJsonStringField(c, "plainLyrics", &plainRaw) && !plainRaw.empty();
-        if (!hasSynced && !hasPlain) continue;
+        const bool hasFile=(ExtractJsonStringField(c,"lyricsfile",&fileRaw) ||
+                            ExtractJsonStringField(c,"lyricsFile",&fileRaw)) && !fileRaw.empty();
+        if (!hasSynced && !hasPlain && !hasFile) continue;
 
         std::vector<LyricsLine> lines;
         bool synced = false;
         bool wordSynced = false;
         // The lyricsfile carries line end times and, for many songs, each word's start: that is what
         // keeps the karaoke wipe on the voice. Prefer it over the LRC text when it parses.
-        if (ExtractJsonStringField(c, "lyricsfile", &fileRaw) && !fileRaw.empty()) {
+        if (hasFile) {
             lines = ParseLyricsFile(JsonStringUnescape(fileRaw));
             synced = !lines.empty();
             for (const LyricsLine& l : lines) {
@@ -17884,6 +18169,7 @@ void ConsiderLyricsBody(const std::string& body, const std::wstring& wantTitle,
         }
         if (!synced && hasSynced) {
             lines = ParseSyncedLyrics(JsonStringUnescape(syncedRaw));
+            wordSynced=std::any_of(lines.begin(),lines.end(),[](const LyricsLine& l){return !l.words.empty();});
             synced = !lines.empty();
         }
         if (!synced && hasPlain) {
@@ -17911,7 +18197,7 @@ void ConsiderLyricsBody(const std::string& body, const std::wstring& wantTitle,
             if (artistMatch == 0 && !(durDiff >= 0 && durDiff <= 3)) continue;  // maybe a cover
             score += titleMatch * 30 + artistMatch * 20;
         }
-        if (durDiff >= 0) score += durDiff <= 2 ? 40 : (durDiff <= 5 ? 25 : 5);
+        if (durDiff >= 0) score += durDiff <= 2 ? 46-4*durDiff : (durDiff <= 5 ? 20 : 5);
         if (synced) score += 20;
         if (wordSynced) score += 15;
 
@@ -18126,8 +18412,7 @@ DWORD WINAPI LyricsThreadProc(void*) {
 // MinGW only forward-declares IAudioMeterInformation. Only the first method is used.
 struct PlayerPeak : IUnknown {virtual HRESULT STDMETHODCALLTYPE GetPeakValue(float*)=0;};
 constexpr GUID playerPeakId={0xc02216f6,0x8c67,0x4b5b,{0x9d,0x00,0xd0,0x08,0xe7,0x3e,0x00,0x64}};
-ComPtr<PlayerPeak> PlayerMeter(IMMDeviceEnumerator* enumerator,int app,ComPtr<ISimpleAudioVolume>* volume=nullptr){
-    ComPtr<ISimpleAudioVolume> inactive;
+ComPtr<PlayerPeak> PlayerMeter(IMMDeviceEnumerator* enumerator,int app){
     ComPtr<IMMDeviceCollection> devices;
     UINT count=0;
     if(!enumerator||FAILED(enumerator->EnumAudioEndpoints(eRender,DEVICE_STATE_ACTIVE,&devices))||
@@ -18144,48 +18429,18 @@ ComPtr<PlayerPeak> PlayerMeter(IMMDeviceEnumerator* enumerator,int app,ComPtr<IS
             if(FAILED(sessions->GetSession(j,&c))||FAILED(c->GetState(&status))||status==AudioSessionStateExpired||
                FAILED(c.As(&ctrl))||FAILED(ctrl->GetProcessId(&pid))||!ProcessImageNameForPid(pid,&path))continue;
             if(!PlayerLaunch::matches(app,path.substr(path.find_last_of(L"\\/")+1)))continue;
-            if(volume){
-                if(status==AudioSessionStateActive && SUCCEEDED(c.As(volume)))return {};
-                if(!inactive)c.As(&inactive);
-                continue;
-            }
             if(status!=AudioSessionStateActive)continue;
             ComPtr<PlayerPeak> meter;
             if(SUCCEEDED(c->QueryInterface(playerPeakId,reinterpret_cast<void**>(meter.GetAddressOf()))))return meter;
         }
     }
-    if(volume)*volume=inactive;
     return {};
 }
 
 namespace PlayerVolume {
- std::atomic<int> level[3]{{-1},{-1},{-1}},delta[3]{},query{0};
- std::atomic<bool> busy{false};
+ std::atomic<int> level[3]{{-1},{-1},{-1}};
  void request(int app,int change=0){
-    if(!app)return;
-    if(change)delta[app]+=change;
-    query.fetch_or(1<<app);
-    if(busy.exchange(true))return;
-    std::thread([]{
-        HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
-        ComPtr<IMMDeviceEnumerator> devices;
-        CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(&devices));
-        do{
-            int mask=query.exchange(0);
-            for(int i=1;i<=2;i++)if(mask&(1<<i)){
-                ComPtr<ISimpleAudioVolume> vol;PlayerMeter(devices.Get(),i,&vol);
-                int change=delta[i].exchange(0),current=-1;float value=0;
-                if(vol && SUCCEEDED(vol->GetMasterVolume(&value))){
-                    current=std::clamp(int(std::round(value*10)),0,10);
-                    if(change && SUCCEEDED(vol->SetMasterVolume(std::clamp(current+change,0,10)/10.f,nullptr))
-                       && SUCCEEDED(vol->GetMasterVolume(&value)))current=int(std::round(value*10));
-                }
-                if(level[i].exchange(current)!=current)g_contentDirty=true;
-            }
-            busy=false;
-        }while(query.load()&&!busy.exchange(true));
-        devices.Reset();if(SUCCEEDED(hr))CoUninitialize();
-    }).detach();
+    if(app==1||app==2)Assist::send(39,app*10+change);
  }
 }
 
@@ -18228,9 +18483,9 @@ DWORD WINAPI AudioThreadProc(void*) {
                 while(g_audioCaptureNeeded.load() && WaitForSingleObject(g_stopEvent,16)==WAIT_TIMEOUT){
                     float v=0;
                     if(FAILED(meter->GetPeakValue(&v))){WaitForSingleObject(g_stopEvent,500);break;}
-                    reference=std::max({.008f,reference*.985f,v});
+                    reference=std::max({.008f,reference*.994f,v});
                     float level=Clamp((v-.0001f)/reference,0.f,1.f);
-                    PushWaveformSample(level*level);
+                    PushWaveformSample(.84f*level*level*std::sqrt(level));
                     if(NowSeconds()>=check){
                         if(endpointVersion!=g_audioEndpointVersion.load()||PlayingService()!=app||reference<=.008f)break;
                         check=NowSeconds()+1;
@@ -18533,7 +18788,7 @@ void ApplyVolumeReading(float level, bool muted, bool canSurface) {
             g_state.volume.active = true;
             g_state.volume.percent = percent;
             g_state.volume.muted = muted;
-            g_state.volume.deviceName = L"Системный звук";
+            g_state.volume.deviceName = UiPair(L"Системный звук",L"System audio");
             g_state.volume.expiresAt = NowSeconds() + 1.8;
         }
     }
@@ -18835,6 +19090,7 @@ void UnbindMicEndpoint() {
 }
 
 void UpdateSystemSnapshot(bool includeGpuStats, bool includeNetStats) {
+    if(includeNetStats)Deck::meterPaused=Deck::meterGameActive();
     SystemSnapshot next;
     {
         std::lock_guard lock(g_stateMutex);
@@ -19629,7 +19885,7 @@ void CaptureClipboard(HWND hwnd) {
     clip.expiresAt = NowSeconds() + ClipLayout::kTtl;
     clip.image=IsClipboardFormatAvailable(CF_DIB)||IsClipboardFormatAvailable(CF_DIBV5)||IsClipboardFormatAvailable(CF_BITMAP)||IsClipboardFormatAvailable(RegisterClipboardFormatW(L"PNG"));
     clip.active=clip.image||IsClipboardFormatAvailable(CF_UNICODETEXT)||IsClipboardFormatAvailable(CF_TEXT);
-    clip.text=clip.image?L"Буфер обмена: фото":L"Буфер обмена: текст";
+    clip.text=clip.image?UiPair(L"Буфер обмена: фото",L"Clipboard: photo"):UiPair(L"Буфер обмена: текст",L"Clipboard: text");
 
     if (clip.active) {
         {
@@ -20109,7 +20365,7 @@ Outcome LookupDictionary(const std::wstring& word, Result* out) {
     if (!example.empty()) {
         r.example = L"\u201c" + ClipToChars(example, 200) + L"\u201d";
     }
-    r.source = L"Словарь";
+    r.source = UiPair(L"Словарь",L"Dictionary");
     *out = std::move(r);
     return Outcome::Found;
 }
@@ -20158,7 +20414,7 @@ Outcome LookupWikipedia(const std::wstring& query, Result* out) {
         }
         r.subtitle = CollapseWhitespace(JsonStringUnescape(descRaw));
         r.body = FirstSentences(extract, kMaxExtractSentences, kMaxExtractChars);
-        r.source = L"Википедия";
+        r.source = UiPair(L"Википедия",L"Wikipedia");
         *out = std::move(r);
         return Outcome::Found;
     }
@@ -20333,7 +20589,7 @@ bool ParseWiktionaryEnglish(const std::string& body, const std::wstring& title, 
     if (!example.empty()) {
         r.example = L"\u201c" + ClipToChars(example, 200) + L"\u201d";
     }
-    r.source = L"Викисловарь";
+    r.source = UiPair(L"Викисловарь",L"Wiktionary");
     *out = std::move(r);
     return true;
 }
@@ -21601,9 +21857,9 @@ void RunRecognition(uint64_t id, bool useMic, int seconds) {
 
     CaptureOutcome cap = CaptureAudio(useMic, seconds, id);
     if (cap.cancelled) { dismiss(); return; }
-    if (cap.failed) { fail(SongIdStatus::Error, L"Аудиоустройство недоступно", 6.0); return; }
+    if (cap.failed) { fail(SongIdStatus::Error, UiPair(L"Аудиоустройство недоступно",L"Audio device unavailable"), 6.0); return; }
     if (cap.samples.size() < static_cast<size_t>(kRate) * 2 || cap.peak < 20) {
-        fail(SongIdStatus::NoAudio, L"Нет звука", 5.0);
+        fail(SongIdStatus::NoAudio, UiPair(L"Нет звука",L"No sound"), 5.0);
         return;
     }
 
@@ -21617,7 +21873,7 @@ void RunRecognition(uint64_t id, bool useMic, int seconds) {
     gen.Feed(cap.samples.data(), cap.samples.size());
     Wh_Log(L"Song recognition: %zu peaks from %zu samples.", gen.PeakCount(), cap.samples.size());
     if (gen.PeakCount() < 8) {
-        fail(SongIdStatus::NoMatch, L"Не удалось разобрать звук", 5.0);
+        fail(SongIdStatus::NoMatch, UiPair(L"Не удалось разобрать звук",L"Could not process audio"), 5.0);
         return;
     }
 
@@ -21632,21 +21888,21 @@ void RunRecognition(uint64_t id, bool useMic, int seconds) {
         L"Content-Type: application/json\r\nContent-Language: en_US\r\n");
 
     if (g_songIdCancel.load()) { dismiss(); return; }
-    if (!res.ok) { fail(SongIdStatus::Error, L"Нет связи с Shazam", 6.0); return; }
-    if (res.status == 429) { fail(SongIdStatus::Error, L"Лимит Shazam. Повторите позже", 7.0); return; }
+    if (!res.ok) { fail(SongIdStatus::Error, UiPair(L"Нет связи с Shazam",L"Shazam unavailable"), 6.0); return; }
+    if (res.status == 429) { fail(SongIdStatus::Error, UiPair(L"Лимит Shazam. Повторите позже",L"Shazam limit reached. Try later"), 7.0); return; }
     if (res.status != 200) {
         Wh_Log(L"Song recognition: HTTP %lu from Shazam.", res.status);
-        fail(SongIdStatus::Error, L"Ошибка Shazam", 6.0);
+        fail(SongIdStatus::Error, UiPair(L"Ошибка Shazam",L"Shazam error"), 6.0);
         return;
     }
 
     TrackMatch match;
     switch (ParseShazamResponse(res.body, &match)) {
         case ParseOutcome::NoMatch:
-            fail(SongIdStatus::NoMatch, L"Совпадений нет", 6.0);
+            fail(SongIdStatus::NoMatch, UiPair(L"Совпадений нет",L"No match"), 6.0);
             return;
         case ParseOutcome::Invalid:
-            fail(SongIdStatus::Error, L"Ошибка ответа Shazam", 6.0);
+            fail(SongIdStatus::Error, UiPair(L"Ошибка ответа Shazam",L"Invalid Shazam response"), 6.0);
             return;
         case ParseOutcome::Match:
             break;
@@ -21682,7 +21938,7 @@ void Worker(uint64_t id, bool useMic, int seconds) {
         Wh_Log(L"Song recognition: unexpected exception.");
         SongIdUpdate(id, [](SongIdSnapshot& s) {
             s.status = SongIdStatus::Error;
-            s.message = L"Не удалось узнать трек";
+            s.message = UiPair(L"Не удалось узнать трек",L"Song not recognized");
             s.expiresAt = NowSeconds() + 5.0;
         });
     }
@@ -21736,12 +21992,12 @@ void CopyTextToClipboard(HWND hwnd, const std::wstring& text);  // defined with 
 // Short label for the hint line on the result card and the menu entries.
 const wchar_t* SongIdActionLabel(SongIdAction action) {
     switch (action) {
-        case SongIdAction::SearchSpotify: return L"Найти в Spotify";
-        case SongIdAction::SearchYouTubeMusic: return L"Найти в YouTube Music";
-        case SongIdAction::SearchYouTube: return L"Найти на YouTube";
-        case SongIdAction::CopyText: return L"Копировать «Исполнитель — название»";
+        case SongIdAction::SearchSpotify: return UiPair(L"Найти в Spotify",L"Find on Spotify");
+        case SongIdAction::SearchYouTubeMusic: return UiPair(L"Найти в YouTube Music",L"Find on YouTube Music");
+        case SongIdAction::SearchYouTube: return UiPair(L"Найти на YouTube",L"Find on YouTube");
+        case SongIdAction::CopyText: return UiPair(L"Копировать «Исполнитель — название»",L"Copy artist and title");
         case SongIdAction::OpenShazam:
-        default: return L"Открыть в Shazam";
+        default: return UiPair(L"Открыть в Shazam",L"Open in Shazam");
     }
 }
 
@@ -21876,7 +22132,7 @@ std::wstring HotkeyLabel(UINT modifiers, UINT vk) {
     if (modifiers & MOD_ALT) s += L"Alt+";
     if (modifiers & MOD_SHIFT) s += L"Shift+";
     if(vk>=VK_F1&&vk<=VK_F12)s+=L"F"+std::to_wstring(vk-VK_F1+1);
-    else if(vk==VK_SPACE)s+=L"Пробел";
+    else if(vk==VK_SPACE)s+=UiPair(L"Пробел",L"Space");
     else s += static_cast<wchar_t>(vk);
     return s;
 }
@@ -22066,32 +22322,36 @@ void ToggleMicMute() {
 
 // Shared by the scrubber's live drag updates and its on-release commit.
 void SeekMediaToTicks(int64_t targetTicks) {
-    std::thread([targetTicks]() {
+    std::wstring source,title;
+    {std::lock_guard lock(g_stateMutex);source=g_state.media.sourceAppUserModelId;title=g_state.media.title;}
+    if(source.empty())return;
+    unsigned token=++seekRevision;
+    seekGraceUntil=GetTickCount64()+1600;
+    std::thread([source,title,targetTicks,token] {
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
+        std::lock_guard guard(seekLock);
+        bool ok=false;
         try {
-            using Manager = winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
-            auto manager = Manager::RequestAsync().get();
-            if (manager) {
-                auto sessions = manager.GetSessions();
-                std::wstring currentAumid;
-                {
-                    std::lock_guard lock(g_stateMutex);
-                    currentAumid = g_state.media.sourceAppUserModelId;
-                }
-                winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSession session = nullptr;
-                for (auto const& s : sessions) {
-                    if (s.SourceAppUserModelId().c_str() == currentAumid) {
-                        session = s;
-                        break;
+            using Manager=winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
+            if(token==seekRevision.load()){
+                auto manager=AwaitMedia(Manager::RequestAsync());
+                auto session=SelectActiveMediaSession(manager,source);
+                if(session&&session.SourceAppUserModelId()==source&&token==seekRevision.load()){
+                    auto meta=AwaitMedia(session.TryGetMediaPropertiesAsync());
+                    if(meta&&meta.Title()==title&&token==seekRevision.load()){
+                        // Yandex acknowledges a literal zero but ignores it.
+                        auto pos=targetTicks==0&&PlayerLaunch::matches(2,source)?10000LL:targetTicks;
+                        ok=AwaitMedia(session.TryChangePlaybackPositionAsync(pos));
                     }
                 }
-                if (!session) session = manager.GetCurrentSession();
-
-                if (session) {
-                    session.TryChangePlaybackPositionAsync(targetTicks).get();
-                }
             }
-        } catch (...) {}
+        }catch(...){}
+        if(token==seekRevision.load()){
+            seekGraceUntil=ok?GetTickCount64()+450:0;
+            g_fastMediaUntil=GetTickCount64()+1100;
+            if(g_mediaRefreshEvent)SetEvent(g_mediaRefreshEvent);
+        }
+        winrt::uninit_apartment();
     }).detach();
 }
 
@@ -22100,7 +22360,7 @@ void SeekMediaToTicks(int64_t targetTicks) {
 // thread with an initialised apartment.
 winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSession ResolveMediaSession() {
     using Manager = winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
-    auto manager = Manager::RequestAsync().get();
+    auto manager = AwaitMedia(Manager::RequestAsync());
     if (!manager) {
         return nullptr;
     }
@@ -22111,14 +22371,37 @@ winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSession Resolv
         currentAumid = g_state.media.sourceAppUserModelId;
     }
 
-    if (!currentAumid.empty()) {
-        for (auto const& s : manager.GetSessions()) {
-            if (s.SourceAppUserModelId().c_str() == currentAumid) {
-                return s;
-            }
-        }
+    return SelectActiveMediaSession(manager,currentAumid);
+}
+
+static void CycleRepeat(){
+    std::wstring source;int mode;
+    {std::lock_guard guard(g_stateMutex);source=g_state.media.sourceAppUserModelId;mode=g_state.media.repeat;}
+    const auto tick=GetTickCount64();
+    if(tick<repeatAt.load()+450)return;
+    repeatAt=tick;
+    if(mode<0){
+        if(PlayerLaunch::matches(2,source))Assist::send(38,1);
+        return;
     }
-    return manager.GetCurrentSession();
+    std::thread([source]{
+        winrt::init_apartment(winrt::apartment_type::multi_threaded);
+        try{
+            using Mode=winrt::Windows::Media::MediaPlaybackAutoRepeatMode;
+            auto session=ResolveMediaSession();
+            if(session&&session.SourceAppUserModelId()==source){
+                auto info=session.GetPlaybackInfo();
+                auto mode=info.AutoRepeatMode();
+                if(mode&&info.Controls().IsRepeatEnabled()){
+                    auto to=mode.Value()==Mode::None?Mode::List:mode.Value()==Mode::List?Mode::Track:Mode::None;
+                    AwaitMedia(session.TryChangeAutoRepeatModeAsync(to));
+                }
+            }
+        }catch(...){}
+        g_fastMediaUntil=GetTickCount64()+950;
+        if(g_mediaRefreshEvent)SetEvent(g_mediaRefreshEvent);
+        winrt::uninit_apartment();
+    }).detach();
 }
 
 // Sends a transport command: 0 = previous, 1 = play/pause, 2 = next.
@@ -22132,6 +22415,7 @@ winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSession Resolv
 // play/pause straight back. The keys are only synthesized when SMTC could not
 // act at all, where there is nothing to double-drive and no better option.
 void SendMediaTransportCommand(int cmd) {
+    {std::lock_guard lock(g_stateMutex);if(g_state.media.viaYandexUI){Assist::send(37,cmd);return;}}
     std::thread([cmd]() {
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
 
@@ -22142,11 +22426,11 @@ void SendMediaTransportCommand(int cmd) {
             if (session) {
                 sessionAttempted = true;
                 if (cmd == 0) {
-                    reportedSuccess = session.TrySkipPreviousAsync().get();
+                    reportedSuccess = AwaitMedia(session.TrySkipPreviousAsync());
                 } else if (cmd == 1) {
-                    reportedSuccess = session.TryTogglePlayPauseAsync().get();
+                    reportedSuccess = AwaitMedia(session.TryTogglePlayPauseAsync());
                 } else if (cmd == 2) {
-                    reportedSuccess = session.TrySkipNextAsync().get();
+                    reportedSuccess = AwaitMedia(session.TrySkipNextAsync());
                 }
             }
         } catch (...) {
@@ -22262,8 +22546,8 @@ static constexpr UINT kMediaSourceMenuIdBase = 100;  // 100 = Auto, 101.. = sour
 static constexpr UINT kShapeMenuIdBase = 50;
 
 static constexpr UINT kClockCharacterBase = 90;
-static constexpr const wchar_t* kClockCharacters[] = {
-    L"Кот", L"Сияние", L"Космонавт", L"Чёрная дыра", L"Liquid Glass"
+static const wchar_t* const kClockCharacters[] = {
+    UiPair(L"Кот",L"Cat"), UiPair(L"Сияние",L"Aurora"), UiPair(L"Космонавт",L"Astronaut"), UiPair(L"Чёрная дыра",L"Black hole"), L"Liquid Glass"
 };
 static constexpr int kClockCharacterCount = static_cast<int>(std::size(kClockCharacters));
 // Persist stable IDs separately from menu positions. Retired choices 1 and 2
@@ -22443,12 +22727,8 @@ namespace Panel {
     if(row>=int(v->rows.size()))return;
     auto e=v->rows[row];if(e.flags&4)return;
     if(e.flags&2){history.push_back(page);path.push_back(e.cmd);page=0;}
-    else if(e.cmd==-2||e.cmd==-6){
-        if(e.cmd==-6&&GetTickCount64()>=confirmOff){confirmOff=GetTickCount64()+6000;refresh();return;}
-        confirmOff=0;int value=e.cmd==-2;
-        if(!Wh_SetIntValue(L"LayoutAI",value))return;
-        Assist::send(32,value);
-    }
+    else if(e.cmd==-2){Assist::send(32);return;}
+    else if(e.cmd==-7){publish(nullptr);CityPicker::open();return;}
     else if(e.cmd==-5){
         constexpr wchar_t face[]=L"Unbounded";
         if(!RegSetKeyValueW(HKEY_CURRENT_USER,cfgKey,L"Themes.FontFamily",REG_SZ,face,sizeof(face))&&Wh_SetIntValue(L"ClockCharacter",6)){
@@ -22482,14 +22762,14 @@ static LRESULT PrepareTray(HWND hwnd, int kind) {
         return SendTraySnapshot(hwnd,menu,menu);
     }
     HMENU tools=CreatePopupMenu(), design=CreatePopupMenu(), music=CreatePopupMenu();
-    if(g_hotkeyRegistered)AppendMenuW(menu,MF_STRING,40,L"Скрыть до горячей клавиши");
-    AppendMenuW(menu,MF_STRING,2,g_pinnedExpanded.load()?L"Открепить":L"Закрепить открытым");
+    if(g_hotkeyRegistered)AppendMenuW(menu,MF_STRING,40,UiPair(L"Скрыть до горячей клавиши",L"Hide until hotkey"));
+    AppendMenuW(menu,MF_STRING,2,g_pinnedExpanded.load()?UiPair(L"Открепить",L"Unpin"):UiPair(L"Закрепить открытым",L"Keep expanded"));
     AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
     WidgetPrefs::menu(menu,GetSettingsCopy());
-    AppendMenuW(menu, MF_POPUP, UINT_PTR(design), L"Оформление");
-    AppendMenuW(menu, MF_POPUP, UINT_PTR(music), L"Музыка и текст");
-    AppendMenuW(menu, MF_POPUP, UINT_PTR(tools), L"Инструменты");
-    AppendMenuW(tools, MF_STRING, 1, L"Свернуть уведомление");
+    AppendMenuW(menu, MF_POPUP, UINT_PTR(design), UiPair(L"Оформление",L"Appearance"));
+    AppendMenuW(menu, MF_POPUP, UINT_PTR(music), UiPair(L"Музыка и текст",L"Music and lyrics"));
+    AppendMenuW(menu, MF_POPUP, UINT_PTR(tools), UiPair(L"Инструменты",L"Tools"));
+    AppendMenuW(tools, MF_STRING, 1, UiPair(L"Свернуть уведомление",L"Dismiss notification"));
     bool timerActive = false;
     bool timerRunning = false;
     {
@@ -22501,7 +22781,7 @@ static LRESULT PrepareTray(HWND hwnd, int kind) {
 
     std::wstring songAction=Loc(L"Identify song");
     if(g_actualSongVk) songAction+=L"   ·   "+HotkeyLabel(CurrentSettings()->songIdModifiers,g_actualSongVk);
-    if(!CurrentSettings()->songRecognition)songAction=L"Включить распознавание песен";
+    if(!CurrentSettings()->songRecognition)songAction=UiPair(L"Включить распознавание песен",L"Enable song recognition");
     AppendMenuW(tools,MF_STRING,44,songAction.c_str());
     {
         const Settings hk = GetSettingsCopy();
@@ -22544,14 +22824,14 @@ static LRESULT PrepareTray(HWND hwnd, int kind) {
     {
         const Settings s = GetSettingsCopy();
         wchar_t pomodoro[96] = {};
-        swprintf_s(pomodoro, L"Запустить таймер (%d × %d/%d мин)", s.pomodoroCycles,
+        swprintf_s(pomodoro, UiPair(L"Запустить таймер (%d × %d/%d мин)",L"Start timer (%d × %d/%d min)"), s.pomodoroCycles,
                    s.pomodoroWorkMinutes, s.pomodoroBreakMinutes);
         AppendMenuW(timerMenu, MF_STRING, 35, pomodoro);
         AppendMenuW(timerMenu, MF_SEPARATOR, 0, nullptr);
     }
-    AppendMenuW(timerMenu, MF_STRING, 30, L"Фокус на 25 минут");
-    AppendMenuW(timerMenu, MF_STRING, 31, L"Фокус на 50 минут");
-    AppendMenuW(timerMenu, MF_STRING, 32, L"Перерыв на 5 минут");
+    AppendMenuW(timerMenu, MF_STRING, 30, UiPair(L"Фокус на 25 минут",L"Focus for 25 minutes"));
+    AppendMenuW(timerMenu, MF_STRING, 31, UiPair(L"Фокус на 50 минут",L"Focus for 50 minutes"));
+    AppendMenuW(timerMenu, MF_STRING, 32, UiPair(L"Перерыв на 5 минут",L"5-minute break"));
     if (timerActive) {
         AppendMenuW(timerMenu, MF_STRING, 33, timerRunning ? Loc(L"Pause Timer") : Loc(L"Resume Timer"));
         AppendMenuW(timerMenu, MF_STRING, 34, Loc(L"Stop Timer"));
@@ -22576,8 +22856,8 @@ static LRESULT PrepareTray(HWND hwnd, int kind) {
         HMENU trayMenu = CreatePopupMenu();
         AppendMenuW(trayMenu, MF_STRING, 42, Loc(L"Paste from clipboard"));
         const std::wstring clearLabel = trayCount == 0
-            ? std::wstring(L"Очистить полку")
-            : L"Очистить полку (" + std::to_wstring(trayCount) + L")";
+            ? std::wstring(UiPair(L"Очистить полку",L"Clear shelf"))
+            : UiPair(L"Очистить полку (",L"Clear shelf (") + std::to_wstring(trayCount) + L")";
         AppendMenuW(trayMenu, MF_STRING | (trayCount == 0 ? (MF_GRAYED | MF_DISABLED) : 0), 41,
                     clearLabel.c_str());
         AppendMenuW(tools, MF_POPUP, reinterpret_cast<UINT_PTR>(trayMenu), Loc(L"File Tray"));
@@ -22588,13 +22868,13 @@ static LRESULT PrepareTray(HWND hwnd, int kind) {
         // source of truth for which style is active.
         const int currentShape = CurrentSettings()->notchStyle ? 2 : (CurrentSettings()->w11Style ? 1 : 0);
         HMENU shapeMenu = CreatePopupMenu();
-        AppendMenuW(shapeMenu, MF_STRING, kShapeMenuIdBase, L"Капсула iPhone");
-        AppendMenuW(shapeMenu, MF_STRING, kShapeMenuIdBase + 1, L"Панель Windows 11");
+        AppendMenuW(shapeMenu, MF_STRING, kShapeMenuIdBase, UiPair(L"Капсула iPhone",L"iPhone pill"));
+        AppendMenuW(shapeMenu, MF_STRING, kShapeMenuIdBase + 1, UiPair(L"Панель Windows 11",L"Windows 11 panel"));
         if (IsBottomPosition(CurrentSettings()->position)) {
             AppendMenuW(shapeMenu, MF_STRING | MF_GRAYED | MF_DISABLED, kShapeMenuIdBase + 2,
-                        L"Вырез macOS (только сверху)");
+                        UiPair(L"Вырез macOS (только сверху)",L"macOS notch (top only)"));
         } else {
-            AppendMenuW(shapeMenu, MF_STRING, kShapeMenuIdBase + 2, L"Вырез macOS");
+            AppendMenuW(shapeMenu, MF_STRING, kShapeMenuIdBase + 2, UiPair(L"Вырез macOS",L"macOS notch"));
         }
         CheckMenuRadioItem(shapeMenu, kShapeMenuIdBase, kShapeMenuIdBase + 2,
                            kShapeMenuIdBase + static_cast<UINT>(currentShape), MF_BYCOMMAND);
@@ -22610,10 +22890,10 @@ static LRESULT PrepareTray(HWND hwnd, int kind) {
     AppendMenuW(design, MF_STRING, 11, activeExpandOnHover ? Loc(L"Expand on Click") : Loc(L"Expand on Hover"));
     AppendMenuW(music,MF_SEPARATOR,0,nullptr);
     AppendMenuW(music, MF_STRING | (Wh_GetIntValue(L"CollapsedLyrics", 0) ? MF_CHECKED : 0), 13,
-                L"Текст в свёрнутом островке");
+                UiPair(L"Текст в свёрнутом островке",L"Lyrics in compact mode"));
     AppendMenuW(music,
                 MF_STRING | (CurrentSettings()->mediaTabLyrics ? MF_CHECKED : 0),
-                15, L"Текст в плеере");
+                15, UiPair(L"Текст в плеере",L"Lyrics in player"));
     {
         bool cacheOn = false;
         {
@@ -22621,15 +22901,15 @@ static LRESULT PrepareTray(HWND hwnd, int kind) {
             cacheOn = g_settings.lyricsCache && g_settings.lyricsCacheMaxMB > 0;
         }
         // Counters are maintained by the lyrics thread; nothing is scanned here.
-        std::wstring cacheLabel = L"Очистить кэш текстов";
+        std::wstring cacheLabel = UiPair(L"Очистить кэш текстов",L"Clear lyrics cache");
         if (g_lyricsCacheCountsValid.load(std::memory_order_relaxed)) {
             const int songs = g_lyricsCacheFileCount.load(std::memory_order_relaxed);
             const uint64_t bytes = g_lyricsCacheBytes.load(std::memory_order_relaxed);
             wchar_t detail[64] = {};
             if (bytes >= 1048576ull) {
-                swprintf_s(detail, L" (треков %d, %.1f МБ)", songs, static_cast<double>(bytes) / 1048576.0);
+                swprintf_s(detail, UiPair(L" (треков %d, %.1f МБ)",L" (%d tracks, %.1f MB)"), songs, static_cast<double>(bytes) / 1048576.0);
             } else {
-                swprintf_s(detail, L" (треков %d, %llu КБ)", songs,
+                swprintf_s(detail, UiPair(L" (треков %d, %llu КБ)",L" (%d tracks, %llu KB)"), songs,
                            static_cast<unsigned long long>((bytes + 1023ull) / 1024ull));
             }
             cacheLabel += detail;
@@ -22642,32 +22922,32 @@ static LRESULT PrepareTray(HWND hwnd, int kind) {
             const int effective = bt ? g_lyricsEffectiveOffsetBtMs.load(std::memory_order_relaxed)
                                      : g_lyricsEffectiveOffsetMs.load(std::memory_order_relaxed);
             wchar_t header[96] = {};
-            swprintf_s(header, L"%s: %+d мс", bt ? L"Bluetooth" : L"Динамики", effective);
+            swprintf_s(header, UiPair(L"%s: %+d мс",L"%s: %+d ms"), bt ? L"Bluetooth" : UiPair(L"Динамики",L"Speakers"), effective);
 
             HMENU lyricsSyncMenu = CreatePopupMenu();
             AppendMenuW(lyricsSyncMenu, MF_STRING | MF_GRAYED | MF_DISABLED, kLyricsSyncMenuIdBase, header);
             AppendMenuW(lyricsSyncMenu, MF_SEPARATOR, 0, nullptr);
-            AppendMenuW(lyricsSyncMenu, MF_STRING, kLyricsSyncMenuIdBase + 1, L"Раньше на 10 мс");
-            AppendMenuW(lyricsSyncMenu, MF_STRING, kLyricsSyncMenuIdBase + 2, L"Раньше на 50 мс");
-            AppendMenuW(lyricsSyncMenu, MF_STRING, kLyricsSyncMenuIdBase + 3, L"Раньше на 250 мс");
+            AppendMenuW(lyricsSyncMenu, MF_STRING, kLyricsSyncMenuIdBase + 1, UiPair(L"Раньше на 10 мс",L"10 ms earlier"));
+            AppendMenuW(lyricsSyncMenu, MF_STRING, kLyricsSyncMenuIdBase + 2, UiPair(L"Раньше на 50 мс",L"50 ms earlier"));
+            AppendMenuW(lyricsSyncMenu, MF_STRING, kLyricsSyncMenuIdBase + 3, UiPair(L"Раньше на 250 мс",L"250 ms earlier"));
             AppendMenuW(lyricsSyncMenu, MF_SEPARATOR, 0, nullptr);
-            AppendMenuW(lyricsSyncMenu, MF_STRING, kLyricsSyncMenuIdBase + 4, L"Позже на 10 мс");
-            AppendMenuW(lyricsSyncMenu, MF_STRING, kLyricsSyncMenuIdBase + 5, L"Позже на 50 мс");
-            AppendMenuW(lyricsSyncMenu, MF_STRING, kLyricsSyncMenuIdBase + 6, L"Позже на 250 мс");
+            AppendMenuW(lyricsSyncMenu, MF_STRING, kLyricsSyncMenuIdBase + 4, UiPair(L"Позже на 10 мс",L"10 ms later"));
+            AppendMenuW(lyricsSyncMenu, MF_STRING, kLyricsSyncMenuIdBase + 5, UiPair(L"Позже на 50 мс",L"50 ms later"));
+            AppendMenuW(lyricsSyncMenu, MF_STRING, kLyricsSyncMenuIdBase + 6, UiPair(L"Позже на 250 мс",L"250 ms later"));
             AppendMenuW(lyricsSyncMenu, MF_SEPARATOR, 0, nullptr);
-            AppendMenuW(lyricsSyncMenu, MF_STRING, kLyricsSyncMenuIdBase + 7, L"Сбросить профиль");
-            AppendMenuW(music, MF_POPUP, reinterpret_cast<UINT_PTR>(lyricsSyncMenu), L"Синхронизация текста");
+            AppendMenuW(lyricsSyncMenu, MF_STRING, kLyricsSyncMenuIdBase + 7, UiPair(L"Сбросить профиль",L"Reset profile"));
+            AppendMenuW(music, MF_POPUP, reinterpret_cast<UINT_PTR>(lyricsSyncMenu), UiPair(L"Синхронизация текста",L"Lyrics timing"));
         }
     }
     AppendMenuW(design, MF_SEPARATOR, 0, nullptr);
     const int activeOpacity = g_pillOpacityOverride.load();
     HMENU opacityMenu = CreatePopupMenu();
-    AppendMenuW(opacityMenu, MF_STRING | (activeOpacity == 100 ? MF_CHECKED : 0), 4, L"100% (непрозрачный)");
+    AppendMenuW(opacityMenu, MF_STRING | (activeOpacity == 100 ? MF_CHECKED : 0), 4, UiPair(L"100% (непрозрачный)",L"100% (opaque)"));
     AppendMenuW(opacityMenu, MF_STRING | (activeOpacity == 85 ? MF_CHECKED : 0), 5, L"85%");
     AppendMenuW(opacityMenu, MF_STRING | (activeOpacity == 70 ? MF_CHECKED : 0), 6, L"70%");
     AppendMenuW(opacityMenu, MF_STRING | (activeOpacity == 55 ? MF_CHECKED : 0), 7, L"55%");
     AppendMenuW(opacityMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(opacityMenu, MF_STRING | (activeOpacity < 0 ? MF_CHECKED : 0), 8, L"Как в теме");
+    AppendMenuW(opacityMenu, MF_STRING | (activeOpacity < 0 ? MF_CHECKED : 0), 8, UiPair(L"Как в теме",L"Theme default"));
     AppendMenuW(design, MF_POPUP, reinterpret_cast<UINT_PTR>(opacityMenu), Loc(L"Transparency"));
     // Color theme presets. Built from kThemePalettes and nested in a submenu:
     // nine palettes listed flat would dominate the root menu.
@@ -22679,8 +22959,8 @@ static LRESULT PrepareTray(HWND hwnd, int kind) {
     }
     AppendMenuW(themeMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(themeMenu, MF_STRING | (activeTheme >= kCustomThemeIndex ? MF_CHECKED : 0),
-                kThemeMenuIdBase + static_cast<UINT>(kCustomThemeIndex), L"Свои цвета");
-    AppendMenuW(design, MF_POPUP, reinterpret_cast<UINT_PTR>(themeMenu), L"Тема");
+                kThemeMenuIdBase + static_cast<UINT>(kCustomThemeIndex), UiPair(L"Свои цвета",L"Custom colors"));
+    AppendMenuW(design, MF_POPUP, reinterpret_cast<UINT_PTR>(themeMenu), UiPair(L"Тема",L"Theme"));
     if (HMENU characters = CreatePopupMenu()) {
         for (int i = 0; i < kClockCharacterCount; ++i) {
             AppendMenuW(characters, MF_STRING, kClockCharacterBase + i, kClockCharacters[i]);
@@ -22688,13 +22968,13 @@ static LRESULT PrepareTray(HWND hwnd, int kind) {
         CheckMenuRadioItem(characters, 0, kClockCharacterCount - 1, g_clockCharacter.load(), MF_BYPOSITION);
         AppendMenuW(characters, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(characters, MF_STRING | (g_clockMotion.load() ? MF_CHECKED : 0),
-                    kClockMotionCommand, L"Анимация часов");
-        AppendMenuW(design, MF_POPUP, reinterpret_cast<UINT_PTR>(characters), L"Оформление часов");
+                    kClockMotionCommand, UiPair(L"Анимация часов",L"Clock animation"));
+        AppendMenuW(design, MF_POPUP, reinterpret_cast<UINT_PTR>(characters), UiPair(L"Оформление часов",L"Clock style"));
     }
     if(auto pos=CreatePopupMenu()){
-      const wchar_t* names[]={L"Автоматически",L"Слева сверху",L"По центру сверху",L"Справа сверху",L"Слева снизу",L"По центру снизу",L"Справа снизу"};
+      const wchar_t* names[]={UiPair(L"Автоматически",L"Automatic"),UiPair(L"Слева сверху",L"Top left"),UiPair(L"По центру сверху",L"Top center"),UiPair(L"Справа сверху",L"Top right"),UiPair(L"Слева снизу",L"Bottom left"),UiPair(L"По центру снизу",L"Bottom center"),UiPair(L"Справа снизу",L"Bottom right")};
       for(int i=0;i<7;i++)AppendMenuW(pos,MF_STRING,31010+i,names[i]);
-      AppendMenuW(menu,MF_POPUP,(UINT_PTR)pos,L"Положение для приложения");
+      AppendMenuW(menu,MF_POPUP,(UINT_PTR)pos,UiPair(L"Положение для приложения",L"Position for this app"));
     }
     traySnapshot.sources=std::move(mediaSourceItems);
     traySnapshot.songTitle=std::move(songTitle);
@@ -23219,7 +23499,8 @@ inline double LitCharsEstimate(const std::wstring& text, int64_t startMs, int64_
     double sung = weight * paceSec;
     if (nextMs > startMs) {
         const double cap = std::max(0.2, (nextMs - startMs) / 1000.0 - 0.08);
-        sung = std::min(sung, cap);  // a fast line is squeezed into the time it has
+        // Allow slower phrases locally without stretching vocals over an instrumental break.
+        sung = cap <= sung*1.45 ? cap : std::min(sung,cap);
     }
     if (elapsed >= sung) return len;
     const double target = elapsed / sung * weight;
@@ -23264,7 +23545,8 @@ inline double LitChars(const LyricsLine& line, int64_t nextMs, double paceSec, i
                         : std::min<int64_t>(nextMs > words[k].startMs ? nextMs : INT64_MAX, words[k].startMs + 1200);
         // A pause between two words must not stretch the first one out.
         const int64_t longest = 300 + static_cast<int64_t>(SyllablesIn(text, begin, letterEnd) * 550.0f);
-        until = std::min(until, words[k].startMs + longest);
+        if(k+1==words.size() && line.endMs<=words[k].startMs)
+            until = std::min(until, words[k].startMs + longest);
         const int64_t span = until - words[k].startMs;
         const double f = span > 0 ? std::clamp((posMs - words[k].startMs) / static_cast<double>(span), 0.0, 1.0) : 1.0;
         if (f >= 1.0) return k + 1 < words.size() ? wordEnd : static_cast<double>(text.size());
@@ -23704,7 +23986,7 @@ private:
 
     void Shutdown() {
         ReleaseCachedResources();
-        marqueeTitleCache_.layout.Reset();
+        marqueeTitleCache_.layout.Reset(); marqueePillCache_.layout.Reset();
         marqueeArtistCache_.layout.Reset();
         marqueeAlbumCache_.layout.Reset();
         marqueeClipboardCache_.layout.Reset();
@@ -24217,7 +24499,7 @@ private:
         }
 
         if (fontFamily != lastFontFamily_) {
-            marqueeTitleCache_.layout.Reset();
+            marqueeTitleCache_.layout.Reset(); marqueePillCache_.layout.Reset();
             marqueeArtistCache_.layout.Reset();
             marqueeAlbumCache_.layout.Reset();
             marqueeClipboardCache_.layout.Reset();
@@ -25126,14 +25408,14 @@ private:
             calendarCachedDate_.wDay != local.wDay ||
             calendarCachedFirstDaySetting_ != settings.firstDayOfWeek) {
             wchar_t monthNameBuf[32] = {};
-            GetDateFormatEx(g_uiLanguage.load()==static_cast<int>(UiLanguage::Russian) ? L"ru-RU" : LOCALE_NAME_USER_DEFAULT, 0, &local, L"MMMM", monthNameBuf, ARRAYSIZE(monthNameBuf), nullptr);
+            GetDateFormatEx(g_uiLanguage.load()==static_cast<int>(UiLanguage::Russian) ? L"ru-RU" : L"en-US", 0, &local, L"MMMM", monthNameBuf, ARRAYSIZE(monthNameBuf), nullptr);
             // No longer uppercased. towupper is per-character and locale-blind:
             // it turns Turkish "i" into "I" rather than "İ", and does nothing at
             // all for CJK month names, so the effect was inconsistent by locale.
             calendarCachedMonthName_ = monthNameBuf;
 
             wchar_t weekdayNameBuf[32] = {};
-            GetDateFormatEx(g_uiLanguage.load()==static_cast<int>(UiLanguage::Russian) ? L"ru-RU" : LOCALE_NAME_USER_DEFAULT, 0, &local, L"dddd", weekdayNameBuf, ARRAYSIZE(weekdayNameBuf), nullptr);
+            GetDateFormatEx(g_uiLanguage.load()==static_cast<int>(UiLanguage::Russian) ? L"ru-RU" : L"en-US", 0, &local, L"dddd", weekdayNameBuf, ARRAYSIZE(weekdayNameBuf), nullptr);
             calendarCachedWeekdayName_ = weekdayNameBuf;
 
             calendarCachedFirstDay_ = settings.firstDayOfWeek;
@@ -25149,13 +25431,13 @@ private:
 
             // Same locale as the month and weekday names above, so the grid
             // headers can't end up in a different language from the hero.
-            static const wchar_t* const kFallbackInitials[] = {L"вс", L"пн", L"вт", L"ср", L"чт", L"пт", L"сб"};
+            static const wchar_t* const kFallbackInitials[] = {UiPair(L"вс",L"Su"), UiPair(L"пн",L"Mo"), UiPair(L"вт",L"Tu"), UiPair(L"ср",L"We"), UiPair(L"чт",L"Th"), UiPair(L"пт",L"Fr"), UiPair(L"сб",L"Sa")};
             for (int weekday = 0; weekday < 7; ++weekday) {
                 wchar_t initialBuf[16] = {};
                 // CAL_SSHORTESTDAYNAME1 is Monday; weekday 0 here is Sunday.
                 const CALTYPE calType = CAL_SSHORTESTDAYNAME1 + static_cast<CALTYPE>((weekday + 6) % 7);
                 calendarCachedInitials_[weekday] =
-                    GetCalendarInfoEx(g_uiLanguage.load()==static_cast<int>(UiLanguage::Russian) ? L"ru-RU" : LOCALE_NAME_USER_DEFAULT, CAL_GREGORIAN, nullptr, calType,
+                    GetCalendarInfoEx(g_uiLanguage.load()==static_cast<int>(UiLanguage::Russian) ? L"ru-RU" : L"en-US", CAL_GREGORIAN, nullptr, calType,
                                       initialBuf, ARRAYSIZE(initialBuf), nullptr) > 0
                         ? initialBuf
                         : kFallbackInitials[weekday];
@@ -25441,8 +25723,8 @@ private:
     }
 
     static std::wstring Duration(int minutes) {
-        if (minutes < 60) return std::to_wstring(std::max(1, minutes)) + L" мин";
-        return std::to_wstring(minutes / 60) + L" ч " + std::to_wstring(minutes % 60) + L" мин";
+        if (minutes < 60) return std::to_wstring(std::max(1, minutes)) + UiPair(L" мин",L" min");
+        return std::to_wstring(minutes / 60) + UiPair(L" ч ",L" h ") + std::to_wstring(minutes % 60) + UiPair(L" мин",L" min");
     }
 
     static const wchar_t* UvWord(double uv) {
@@ -25459,7 +25741,7 @@ private:
     SkyUI::WeatherView BuildWeatherView(const SharedState& state, const Settings& settings, bool hasWeather) {
         using SkyCore::DayPhase;
         SkyUI::WeatherView v;
-        v.loading = L"Нет данных · обновляем прогноз";
+        v.loading = UiPair(L"Нет данных · обновляем прогноз",L"No data · updating forecast");
         v.hasData = hasWeather;
         if (!hasWeather) return v;
         const WeatherSnapshot& w = state.weather;
@@ -25468,7 +25750,7 @@ private:
             return c < -100 ? std::wstring(L"--") : std::to_wstring(int(std::lround(imperial ? c * 9.0 / 5.0 + 32.0 : c))) + L"\x00B0";
         };
         const auto speed = [imperial](double kmph) {
-            return std::to_wstring(int(std::lround(imperial ? kmph * 0.621 : kmph))) + (imperial ? L" миль/ч" : L" км/ч");
+            return std::to_wstring(int(std::lround(imperial ? kmph * 0.621 : kmph))) + (imperial ? UiPair(L" миль/ч",L" mph") : UiPair(L" км/ч",L" km/h"));
         };
         SkyArt::Input in = SkyInputFor(w, state.airQuality);
         const bool night = in.phase == DayPhase::Night;
@@ -25479,7 +25761,7 @@ private:
         swprintf_s(temp, L"%.0f\x00B0", w.temperature);
         v.temp = temp;
         v.headline = Loc(Widen(SkyCore::Headline(in.sky, in.phase)).c_str());
-        v.highLow = L"↑" + deg(w.maxTempC) + L"  ↓" + deg(w.minTempC) + L"  ·  ощущается " + deg(w.feelsLikeC);
+        v.highLow = L"↑" + deg(w.maxTempC) + L"  ↓" + deg(w.minTempC) + UiPair(L"  ·  ощущается ",L"  ·  feels like ") + deg(w.feelsLikeC);
 
         // What's notable, else wind and humidity.
         std::vector<std::wstring> notes;
@@ -25487,9 +25769,9 @@ private:
         if (in.sky.Has(SkyCore::kFrost)) notes.push_back(Loc(L"Frost"));
         else if (in.sky.Has(SkyCore::kDew)) notes.push_back(Loc(L"Dew forming"));
         if (w.gustKmph >= 30) notes.push_back(std::wstring(Loc(L"Gusts")) + L" " + speed(w.gustKmph));
-        if (in.sky.Has(SkyCore::kHighUv)) notes.push_back(L"УФ " + std::to_wstring(int(w.uv)) + L" " + Loc(UvWord(w.uv)));
+        if (in.sky.Has(SkyCore::kHighUv)) notes.push_back(UiPair(L"УФ ",L"UV ") + std::to_wstring(int(w.uv)) + L" " + Loc(UvWord(w.uv)));
         if (w.chanceThunder >= 40) notes.push_back(std::wstring(Loc(L"Thunder")) + L" " + std::to_wstring(w.chanceThunder) + L"%");
-        if (w.visibilityKm >= 0 && w.visibilityKm < 5) notes.push_back(std::wstring(Loc(L"Visibility")) + L" " + std::to_wstring(int(w.visibilityKm)) + L" км");
+        if (w.visibilityKm >= 0 && w.visibilityKm < 5) notes.push_back(std::wstring(Loc(L"Visibility")) + L" " + std::to_wstring(int(w.visibilityKm)) + UiPair(L" км",L" km"));
         if (notes.empty()) {
             if (w.windKmph >= 0) notes.push_back(std::wstring(Loc(L"Wind")) + L" " + speed(w.windKmph) + L" " + WindDirToArrow(w.windDir));
             if (w.humidityPct >= 0) notes.push_back(std::wstring(Loc(L"Humidity")) + L" " + std::to_wstring(int(w.humidityPct)) + L"%");
@@ -25518,7 +25800,7 @@ private:
             hv.temp = deg(h.tempC);
             const int chance = std::max(h.chanceRain, h.chanceSnow);
             hv.chance=chance<0?L"—":std::to_wstring(chance)+L"%";
-            hv.amount=h.precipMm<0?L"—":Deck::fmt(h.precipMm)+L" мм";
+            hv.amount=h.precipMm<0?L"—":Deck::fmt(h.precipMm)+UiPair(L" мм",L" mm");
             v.hours.push_back(hv);
         }
 
@@ -25553,9 +25835,9 @@ private:
                 const int since = (minutes - w.moonriseMin + 1440) % 1440;
                 if (moonUpNow && span > 0) {
                     v.arcFraction = float(since) / float(span);
-                    v.arcCaption = std::wstring(L"Закат через") + L" " + Duration(span - since);
+                    v.arcCaption = std::wstring(UiPair(L"Закат через",L"Sunset in")) + L" " + Duration(span - since);
                 } else {
-                    v.arcCaption = std::wstring(L"Восход через") + L" " + Duration((w.moonriseMin - minutes + 1440) % 1440);
+                    v.arcCaption = std::wstring(UiPair(L"Восход через",L"Sunrise in")) + L" " + Duration((w.moonriseMin - minutes + 1440) % 1440);
                 }
             }
             if (haveSun) v.arcCaption += L"\n" + std::wstring(Loc(L"Sunrise")) + L" " + SkyClock(w.sunriseMin, settings);
@@ -25563,10 +25845,10 @@ private:
         const std::wstring uv = w.uv < 0 ? L"--"
                               : (SkyCore::IsDark(in.phase) && w.uvMax >= 0) ? std::wstring(Loc(L"Peak")) + L" " + std::to_wstring(int(w.uvMax))
                                                                              : std::to_wstring(int(w.uv)) + L" " + Loc(UvWord(w.uv));
-        v.stats.push_back({L"УФ", uv});
-        v.stats.push_back({Loc(L"Visibility"), w.visibilityKm >= 0 ? std::to_wstring(int(w.visibilityKm)) + L" км" : L"--"});
-        v.stats.push_back({Loc(L"Pressure"), w.pressureHpa > 0 ? std::to_wstring(int(w.pressureHpa)) + L" гПа" : L"--"});
-        if (haveSun) v.stats.push_back({L"Длина дня", std::to_wstring((w.sunsetMin-w.sunriseMin)/60) + L" ч " + std::to_wstring((w.sunsetMin-w.sunriseMin)%60) + L" м"});
+        v.stats.push_back({UiPair(L"УФ",L"UV"), uv});
+        v.stats.push_back({Loc(L"Visibility"), w.visibilityKm >= 0 ? std::to_wstring(int(w.visibilityKm)) + UiPair(L" км",L" km") : L"--"});
+        v.stats.push_back({Loc(L"Pressure"), w.pressureHpa > 0 ? std::to_wstring(int(w.pressureHpa)) + UiPair(L" гПа",L" hPa") : L"--"});
+        if (haveSun) v.stats.push_back({UiPair(L"Длина дня",L"Daylight"), std::to_wstring((w.sunsetMin-w.sunriseMin)/60) + UiPair(L" ч ",L" h ") + std::to_wstring((w.sunsetMin-w.sunriseMin)%60) + UiPair(L" м",L" m")});
         return v;
     }
 
@@ -25578,10 +25860,23 @@ private:
         g_weatherTabSettled = !g_tabAnimating.load(std::memory_order_relaxed);
         rect.right = std::max(rect.right, rect.left + MediaLayout::kExpandedWidth * scale);
         rect.bottom = std::max(rect.bottom, rect.top + MediaLayout::kExpandedHeight * scale);
-        const SkyUI::WeatherView view = BuildWeatherView(state, settings, hasWeather);
+        auto view = BuildWeatherView(state, settings, hasWeather);
         SkyUI::Hits hits;
         const bool animate = settings.weatherAnimation > 0 && !g_skyPaused.load(std::memory_order_relaxed);
+        const float t=animate?Clamp(float((now-weatherSlideAt)/.30),0.f,1.f):1.f;
+        bool group=false;
+        if(t<1.f){
+            const float direction=view.skyPage?1.f:-1.f;
+            const float ease=SmoothStep01(std::fabs(t*2.f-1.f));
+            if(t<.5f){
+                view.skyPage=!view.skyPage;
+                view.pageLink=view.skyPage?std::wstring(L"‹ ")+Loc(L"Now"):std::wstring(Loc(L"Sky"))+L" ›";
+            }
+            group=BeginSwapGroup(.16f+.84f*ease,(t<.5f?-1.f:1.f)*direction*(1.f-ease)*15.f*scale);
+            g_contentDirty=true;
+        }
         SkyUI::DrawWeather(SkyUiFor(settings, scale), rect, view, animate ? now : 1.7, &hits);
+        EndSwapGroup(group);
         g_weatherChipHit = hits.page;
         g_weatherHeroHit = hits.hero;
         textBrush_->SetOpacity(0.96f);
@@ -25593,7 +25888,7 @@ private:
         const AirQualitySnapshot& a = state.airQuality;
         const AqiView aqi = AqiViewFor(a, state.weather, settings.airQualityScale);
         v.title = std::wstring(Loc(L"Air quality")) + (state.weather.city.empty() ? L"" : L" · " + state.weather.city);
-        v.empty = L"Нет данных о качестве воздуха";
+        v.empty = UiPair(L"Нет данных о качестве воздуха",L"No air quality data");
         if (!aqi.valid) return v;
         v.valid = true;
         const int ago = int((now - a.fetchedAt) / 60.0);
@@ -25604,15 +25899,15 @@ private:
         v.advice = Loc(aqi.advice.c_str());
         if (g_uiLanguage.load() == int(UiLanguage::Russian)) {
             static const wchar_t* const concise[] = {
-                L"Минимальное влияние", L"Возможен дискомфорт у чувствительных людей",
-                L"Риск для чувствительных групп", L"Индекс загрязнения повышен",
-                L"Высокий уровень загрязнения", L"Очень высокий уровень загрязнения"
+                UiPair(L"Минимальное влияние",L"Minimal impact"), UiPair(L"Возможен дискомфорт у чувствительных людей",L"Sensitive people may feel discomfort"),
+                UiPair(L"Риск для чувствительных групп",L"Risk to sensitive groups"), UiPair(L"Индекс загрязнения повышен",L"Elevated pollution"),
+                UiPair(L"Высокий уровень загрязнения",L"High pollution"), UiPair(L"Очень высокий уровень загрязнения",L"Very high pollution")
             };
             v.advice = concise[std::clamp(int(aqi.category),0,5)];
         }
         using P = SkyCore::Pollutant;
         if (aqi.scale == 0) v.lead = std::wstring(Loc(L"Mostly")) + L" " + Widen(SkyCore::PollutantName(a.naqi.dominant));
-        else if (a.pm25Now >= 0) v.lead = L"PM2.5 " + std::to_wstring(int(std::lround(a.pm25Now))) + L" мкг/м³";
+        else if (a.pm25Now >= 0) v.lead = L"PM2.5 " + std::to_wstring(int(std::lround(a.pm25Now))) + UiPair(L" мкг/м³",L" µg/m³");
         for (int i = 0; i < 6; ++i) {
             v.bandColors[size_t(i)] = aqi.scale == 1 ? SkyCore::UsColor(i) : aqi.scale == 2 ? SkyCore::EuColor(i) : SkyCore::CpcbColor(i);
         }
@@ -25704,11 +25999,11 @@ private:
         wchar_t buf[24];
         // The same rounding as the Transfers card (TransferCore::FormatEta): minutes rounded up, so both say the same.
         const int mins = int(std::ceil(seconds / 60.0));
-        if (seconds < 60) swprintf_s(buf, L"%d с", std::max(5, int(std::ceil(seconds / 5.0) * 5)));
-        else if (mins < 60) swprintf_s(buf, L"%d мин", mins);
-        else if (mins / 60 < 10 && mins % 60 == 0) swprintf_s(buf, L"%d ч", mins / 60);
-        else if (mins / 60 < 10) swprintf_s(buf, L"%d ч %d мин", mins / 60, mins % 60);
-        else swprintf_s(buf, L"%d ч", int(std::lround(seconds / 3600.0)));
+        if (seconds < 60) swprintf_s(buf, UiPair(L"%d с",L"%d s"), std::max(5, int(std::ceil(seconds / 5.0) * 5)));
+        else if (mins < 60) swprintf_s(buf, UiPair(L"%d мин",L"%d min"), mins);
+        else if (mins / 60 < 10 && mins % 60 == 0) swprintf_s(buf, UiPair(L"%d ч",L"%d h"), mins / 60);
+        else if (mins / 60 < 10) swprintf_s(buf, UiPair(L"%d ч %d мин",L"%d h %d min"), mins / 60, mins % 60);
+        else swprintf_s(buf, UiPair(L"%d ч",L"%d h"), int(std::lround(seconds / 3600.0)));
         return buf;
     }
     static int TransferPercent(float p) { return std::clamp(int(p * 100.0f), 0, 99); }   // never "100%" before it's done
@@ -25896,9 +26191,9 @@ private:
         }
         transferUnits_ = std::move(units);
         // Header: what is happening, and the totals.
-        if (downs && ups) v.header = L"Передачи  ↓ " + std::to_wstring(downs) + L"  ↑ " + std::to_wstring(ups);
-        else if (ups) v.header = L"Отправка · " + std::to_wstring(ups);
-        else v.header = L"Загрузки · " + std::to_wstring(downs);
+        if (downs && ups) v.header = UiPair(L"Передачи  ↓ ",L"Transfers  ↓ ") + std::to_wstring(downs) + L"  ↑ " + std::to_wstring(ups);
+        else if (ups) v.header = UiPair(L"Отправка · ",L"Uploading · ") + std::to_wstring(ups);
+        else v.header = UiPair(L"Загрузки · ",L"Downloads · ") + std::to_wstring(downs);
         v.totalDown = TransferCore::FormatSpeed(s.down, settings.transferBits, &transferUnitDown_);
         if (s.up >= 1024) v.totalUp = TransferCore::FormatSpeed(s.up, settings.transferBits, &transferUnitUp_);
         if (!s.backgroundName.empty()) {
@@ -25970,7 +26265,7 @@ private:
             const bool hasFile = !f->path.empty() && TrafficCollect::UsablePath(f->path) && !f->missing;
             d.title = TransferCore::MiddleEllipsis(f->title, 64);
             d.source = f->source;
-            d.phaseText = f->game ? Loc(L"Ready to play") : f->source == L"Microsoft Store" ? std::wstring(L"Установлено") : std::wstring(L"Загружено");
+            d.phaseText = f->game ? Loc(L"Ready to play") : f->source == L"Microsoft Store" ? std::wstring(UiPair(L"Установлено",L"Installed")) : std::wstring(UiPair(L"Загружено",L"Downloaded"));
             d.phase = TransferCore::Phase::Done;
             d.progress = 1.0f;
             if (f->size > 0 && !f->game) d.amount = TransferCore::FormatSize(f->size);
@@ -26017,7 +26312,7 @@ private:
                 p.rowLabel = f.missing ? std::wstring(Loc(L"Moved or deleted · opens the folder it was in"))
                              : hasFile ? std::wstring(Loc(L"Show in folder"))
                              : f.steamAppId ? std::wstring(Loc(L"Open it in Steam"))
-                             : p.canOpenApp ? L"Открыть " + (f.source.empty() ? std::wstring(L"приложение") : f.source)
+                             : p.canOpenApp ? UiPair(L"Открыть ",L"Open ") + (f.source.empty() ? std::wstring(UiPair(L"приложение",L"app")) : f.source)
                                             : std::wstring();
                 FillTransferArt(p.art, p.badge, p.badgeLetter, f, now);
                 v.pasts.push_back(std::move(p));
@@ -26028,7 +26323,7 @@ private:
         v.hoverItem = g_transferHoverItem;
         if (const TransferUI::Hits::Button* b = TransferHoveredButton()) v.hoverLabel = b->label;
         if (!g_transferOpenArmedPath.empty() && NowSeconds() < g_transferOpenArmedUntil) {
-            v.hoverLabel = L"Для запуска нажмите «Открыть» ещё раз";
+            v.hoverLabel = UiPair(L"Для запуска нажмите «Открыть» ещё раз",L"Click Open again to run");
         }
         return v;
     }
@@ -26055,7 +26350,7 @@ private:
         if (back == 0) return clock;
         if (back == 1) return std::wstring(Loc(L"Yesterday")) + L" " + clock;
         wchar_t date[64]{};
-        if (GetDateFormatEx(g_uiLanguage.load()==static_cast<int>(UiLanguage::Russian) ? L"ru-RU" : LOCALE_NAME_USER_DEFAULT, 0, &st, L"d MMM", date, ARRAYSIZE(date), nullptr))
+        if (GetDateFormatEx(g_uiLanguage.load()==static_cast<int>(UiLanguage::Russian) ? L"ru-RU" : L"en-US", 0, &st, L"d MMM", date, ARRAYSIZE(date), nullptr))
             return date;
         return std::to_wstring(st.wDay) + L"/" + std::to_wstring(st.wMonth);
     }
@@ -26381,7 +26676,7 @@ private:
         DrawLine(d.subtitle, smallTextFormat_.Get(), tx, textRight - tx, cy + 9.0f, mutedBrush_.Get());
 
 
-        static const wchar_t* kThree[] = {L"Копировать", L"Открыть", L"Папка"};
+        static const wchar_t* kThree[] = {UiPair(L"Копировать",L"Copy"), UiPair(L"Открыть",L"Open"), UiPair(L"Папка",L"Folder")};
         for (int i = 0; i < buttons; ++i) {
             const float left = rect.left + DropLayout::BtnLeft(w, buttons, i);
             const D2D1_RECT_F b = D2D1::RectF(left, cy - DropLayout::kBtnH * 0.5f, left + DropLayout::kBtnW,
@@ -26389,7 +26684,7 @@ private:
             ID2D1SolidColorBrush* fill = i == 0 ? AcquireBrush(WithAlpha(material_.accent, 0.24f))
                                                 : raisedStrongBrush_.Get();
             if (fill) target_->FillRoundedRectangle(D2D1::RoundedRect(b, 10.0f, 10.0f), fill);
-            const wchar_t* label = Loc(buttons == 1 ? (d.link.rfind(L"steam://", 0) == 0 ? L"Играть" : L"Открыть") : kThree[i]);
+            const wchar_t* label = Loc(buttons == 1 ? (d.link.rfind(L"steam://", 0) == 0 ? UiPair(L"Играть",L"Play") : UiPair(L"Открыть",L"Open")) : kThree[i]);
             if (boldTextFormat_) {
                 textBrush_->SetOpacity(0.96f);
                 ComPtr<IDWriteTextLayout> fit;
@@ -26448,7 +26743,7 @@ private:
             } else if (picked) {
                 swprintf_s(countBuf, Loc(L"%zu picked"), picked);
             } else {
-                swprintf_s(countBuf, L"%zu %s", total, (total%100>=11 && total%100<=14) ? L"файлов" : total%10==1 ? L"файл" : (total%10>=2 && total%10<=4) ? L"файла" : L"файлов");
+                swprintf_s(countBuf, L"%zu %s", total, (total%100>=11 && total%100<=14) ? UiPair(L"файлов",L"files") : total%10==1 ? UiPair(L"файл",L"file") : (total%10>=2 && total%10<=4) ? UiPair(L"файла",L"files") : UiPair(L"файлов",L"files"));
             }
             const bool pagerOn = settings.fileTrayPager &&
                                  static_cast<int>(total) > FileTrayRestCapacity();
@@ -26544,17 +26839,17 @@ private:
 
             wchar_t sizeBuf[40] = {};
             if (item.isText) {
-                swprintf_s(sizeBuf, L"%zu зн.", item.text.size());
+                swprintf_s(sizeBuf, UiPair(L"%zu зн.",L"%zu chars"), item.text.size());
             } else if (item.isDirectory) {
                 wcscpy_s(sizeBuf, L"—");
             } else if (item.sizeBytes >= 1073741824ull) {
-                swprintf_s(sizeBuf, L"%.1f ГБ", static_cast<double>(item.sizeBytes) / 1073741824.0);
+                swprintf_s(sizeBuf, UiPair(L"%.1f ГБ",L"%.1f GB"), static_cast<double>(item.sizeBytes) / 1073741824.0);
             } else if (item.sizeBytes >= 1048576ull) {
-                swprintf_s(sizeBuf, L"%.1f МБ", static_cast<double>(item.sizeBytes) / 1048576.0);
+                swprintf_s(sizeBuf, UiPair(L"%.1f МБ",L"%.1f MB"), static_cast<double>(item.sizeBytes) / 1048576.0);
             } else if (item.sizeBytes >= 1024ull) {
-                swprintf_s(sizeBuf, L"%.0f КБ", static_cast<double>(item.sizeBytes) / 1024.0);
+                swprintf_s(sizeBuf, UiPair(L"%.0f КБ",L"%.0f KB"), static_cast<double>(item.sizeBytes) / 1024.0);
             } else {
-                swprintf_s(sizeBuf, L"%llu Б", static_cast<unsigned long long>(item.sizeBytes));
+                swprintf_s(sizeBuf, UiPair(L"%llu Б",L"%llu B"), static_cast<unsigned long long>(item.sizeBytes));
             }
 
             const float removeSize = FileTrayLayout::kRemoveBtnSize * scale;
@@ -26741,7 +27036,7 @@ private:
 
             // What it is.
             std::wstring text;
-             text=item.kind==ClipCore::ClipKind::Text?L"Буфер обмена: текст":item.kind==ClipCore::ClipKind::Image?L"Буфер обмена: фото":L"Буфер обмена: файлы";
+             text=item.kind==ClipCore::ClipKind::Text?UiPair(L"Буфер обмена: текст",L"Clipboard: text"):item.kind==ClipCore::ClipKind::Image?UiPair(L"Буфер обмена: фото",L"Clipboard: photo"):UiPair(L"Буфер обмена: файлы",L"Clipboard: files");
 
             // Show the age or the remove button on hover.
             const float sideW = hovered ? (ClipTabLayout::kRowBtn + ClipTabLayout::kRowBtnInset + 4.0f) * scale
@@ -26825,7 +27120,7 @@ private:
         const auto& devices = state.bluetoothDevices;
         if (!devices.empty() && smallTextFormat_) {
             wchar_t countBuf[48] = {};
-            swprintf_s(countBuf,L"%zu подкл.  ·  Управление ›",devices.size());
+            swprintf_s(countBuf,UiPair(L"%zu подкл.  ·  Управление ›",L"%zu connected · Manage ›"),devices.size());
             smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
             mutedBrush_->SetOpacity(0.89f);
             DrawOneLine(countBuf, static_cast<UINT32>(wcslen(countBuf)), smallTextFormat_.Get(), headerRect,
@@ -26839,7 +27134,7 @@ private:
             if (textFormat_) {
                 textFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
                 textFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-                const wchar_t* hint = L"Подключить устройство ›";
+                const wchar_t* hint = UiPair(L"Подключить устройство ›",L"Connect a device ›");
                 mutedBrush_->SetOpacity(0.89f);
                 DrawOneLine(hint, static_cast<UINT32>(wcslen(hint)), textFormat_.Get(),
                                    D2D1::RectF(rect.left + padX, listTop, rect.right - padX, listBottom),
@@ -26877,7 +27172,7 @@ private:
             if(settings.bluetoothShowBattery&&(dev.left>=0||dev.right>=0||dev.box>=0)){
               std::wstring line;bool warn=false;
               auto part=[&](const wchar_t* s,int v){if(v>=0){line+=s+std::to_wstring(v)+L"%  ";if(v<=20)warn=true;}};
-              part(L"Л ",dev.left);part(L"П ",dev.right);part(L"К ",dev.box);
+              part(UiPair(L"Л ",L"L "),dev.left);part(UiPair(L"П ",L"R "),dev.right);part(UiPair(L"К ",L"C "),dev.box);
               SkyUI::FittedText(SkyUiFor(settings,scale),warn?L"!  "+line:line,11,DWRITE_FONT_WEIGHT_MEDIUM,{row.right-rightW,row.top,row.right-4*scale,row.bottom},warn?BtLowColor():D2D1::ColorF(0xffffff),DWRITE_TEXT_ALIGNMENT_TRAILING);
             }else
             if (hasBattery) {
@@ -26972,20 +27267,20 @@ private:
             boldTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
         }
 
-        SkyUI::FittedText(SkyUiFor(settings,scale),state.system.checkedAt<0?L"Нет данных":L"Обновлено · "+Deck::clockAt(state.system.checkedAt),11,DWRITE_FONT_WEIGHT_MEDIUM,{rect.left+207*scale,rect.top+13*scale,rect.right-30*scale,rect.top+35*scale},D2D1::ColorF(0xEEF1F6),DWRITE_TEXT_ALIGNMENT_TRAILING);
+        SkyUI::FittedText(SkyUiFor(settings,scale),state.system.checkedAt<0?UiPair(L"Нет данных",L"No data"):UiPair(L"Обновлено · ",L"Updated · ")+Deck::clockAt(state.system.checkedAt),11,DWRITE_FONT_WEIGHT_MEDIUM,{rect.left+207*scale,rect.top+13*scale,rect.right-30*scale,rect.top+35*scale},D2D1::ColorF(0xEEF1F6),DWRITE_TEXT_ALIGNMENT_TRAILING);
         wchar_t cpuBuf[32], ramBuf[40], gpuBuf[32], diskBuf[32];
-        if(Assist::cpu>=0)swprintf_s(cpuBuf,L"%d%% · %d °C",state.system.cpuPercent,Assist::cpu.load());else swprintf_s(cpuBuf,L"%d%% · °C недоступны",state.system.cpuPercent);
-        swprintf_s(ramBuf,L"%d%% · %.1f / %.1f ГБ",state.system.memoryPercent,state.system.memoryUsedGB,state.system.memoryTotalGB);
+        if(Assist::cpu>=0)swprintf_s(cpuBuf,L"%d%% · %d °C",state.system.cpuPercent,Assist::cpu.load());else swprintf_s(cpuBuf,UiPair(L"%d%% · °C недоступны",L"%d%% · no temp"),state.system.cpuPercent);
+        swprintf_s(ramBuf,UiPair(L"%d%% · %.1f / %.1f ГБ",L"%d%% · %.1f / %.1f GB"),state.system.memoryPercent,state.system.memoryUsedGB,state.system.memoryTotalGB);
         if (state.system.gpuPercent >= 0) {
             swprintf_s(gpuBuf, L"%d%%", state.system.gpuPercent);
         } else {
-            wcscpy_s(gpuBuf, L"Нет данных");
+            wcscpy_s(gpuBuf, UiPair(L"Нет данных",L"No data"));
         }
         if(Assist::gpu>=0 && state.system.gpuPercent<0)swprintf_s(gpuBuf,L"%d °C",Assist::gpu.load());
         if(Assist::gpu>=0 && state.system.gpuPercent>=0)swprintf_s(gpuBuf,L"%d%% · %d °C",std::max(0,state.system.gpuPercent),Assist::gpu.load());
 
         const int diskUsed = 100 - state.system.diskFreePercent;
-        if(state.system.diskUsedGB>=0)swprintf_s(diskBuf,L"%c: %d%% · %.1f ГБ",state.system.diskDrive,diskUsed,state.system.diskUsedGB);else wcscpy_s(diskBuf,L"Нет данных");
+        if(state.system.diskUsedGB>=0)swprintf_s(diskBuf,UiPair(L"%c: %d%% · %.1f ГБ",L"%c: %d%% · %.1f GB"),state.system.diskDrive,diskUsed,state.system.diskUsedGB);else wcscpy_s(diskBuf,UiPair(L"Нет данных",L"No data"));
 
         const float ramFraction = (state.system.memoryTotalGB > 0.01f)
             ? Clamp(state.system.memoryUsedGB / state.system.memoryTotalGB, 0.0f, 1.0f)
@@ -27001,10 +27296,10 @@ private:
         // Network throughput has no natural ceiling, so those two cards get no
         // load bar rather than a bar against an invented maximum.
         const HwMetric metrics[4] = {
-            {3,L"Процессор",cpuBuf,Clamp(state.system.cpuPercent/100.f,0.f,1.f)},
-            {5,L"Видеокарта",gpuBuf,state.system.gpuPercent<0?-1.f:Clamp(state.system.gpuPercent/100.f,0.f,1.f)},
-            {4,L"Память",ramBuf,ramFraction},
-            {8,L"Диск · занято",diskBuf,Clamp(diskUsed/100.f,0.f,1.f)}
+            {3,UiPair(L"Процессор",L"CPU"),cpuBuf,Clamp(state.system.cpuPercent/100.f,0.f,1.f)},
+            {5,UiPair(L"Видеокарта",L"GPU"),gpuBuf,state.system.gpuPercent<0?-1.f:Clamp(state.system.gpuPercent/100.f,0.f,1.f)},
+            {4,UiPair(L"Память",L"Memory"),ramBuf,ramFraction},
+            {8,UiPair(L"Диск · занято",L"Disk used"),diskBuf,Clamp(diskUsed/100.f,0.f,1.f)}
         };
 
         // 2 x 3 grid of cards. Cards give the grid its structure, so the old
@@ -27349,12 +27644,7 @@ private:
                 currentPositionSec += (GetTickCount64() - state.media.lastUpdatedTicks) / 1000.0;
             }
 
-            // The reported position lags what you hear by a bit; nudge it forward.
-            // Raise this if lyrics feel late, lower it if they feel early.
-            const double kLyricsLookaheadSec = LyricsLookaheadSec();  // 0.49 baseline + speaker/Bluetooth offset
-            if (state.media.playing) {
-                currentPositionSec += kLyricsLookaheadSec;
-            }
+            currentPositionSec += LyricsLookaheadSec();
             const int64_t posMs = std::max<int64_t>(0, static_cast<int64_t>(currentPositionSec * 1000.0));
 
             int currentIndex = 0;
@@ -27754,8 +28044,8 @@ private:
 
     std::wstring plainTrack_,meterStamp_;
     uint32_t plainOffset_=0;
-    float buttonLight_[7]{};
-    double buttonStamp_[7]{};
+    float buttonLight_[8]{};
+    double buttonStamp_[8]{};
     double meterChanged_=-10;
     bool meterRunning_=false;
     void DrawDeck(int card,const SharedState& st, D2D1_RECT_F rc,const Settings& settings,double now){
@@ -27797,7 +28087,7 @@ private:
             SYSTEMTIME wall{};GetLocalTime(&wall);
             const auto local=meterTime(wall);
             auto next=(local.minute/10+1)*10%1440;
-            title(L"Интернет",autoMeter?L"Следующий в "+hour(next):L"Яндекс Интернетометр");
+            title(UiPair(L"Интернет",L"Internet"),!autoMeter?UiPair(L"Яндекс Интернетометр",L"Yandex Internetometer"):(meterPaused||g_gameMonitor.load())?UiPair(L"Игра · авто на паузе",L"Gaming · tests paused"):UiPair(L"Следующий в ",L"Next at ")+hour(next));
             int remain=std::max(0,int(std::ceil(d.nextTest-NowSeconds())));
             if(d.running!=meterRunning_||d.at!=meterStamp_){
                 meterRunning_=d.running;meterStamp_=d.at;meterChanged_=now;
@@ -27806,15 +28096,32 @@ private:
             if(t<1)g_contentDirty=true;
             for(int i=0;i<3;i++){
               float x=21+i*112.f;float y=42+4*(1-t);box(x,y,106,65,i==0);
-              mid(i==0?L"Пинг, мс":i==1?L"↓ Мбит/с":L"↑ Мбит/с",x+4,y+4,98,19,10,mut);
+              mid(i==0?UiPair(L"Пинг, мс",L"Ping, ms"):i==1?UiPair(L"↓ Мбит/с",L"↓ Mbps"):UiPair(L"↑ Мбит/с",L"↑ Mbps"),x+4,y+4,98,19,10,mut);
               mid(i==0?fmt(d.ping,0):fmt(i==1?d.down:d.up,2),x+4,y+24,98,33,19,WithAlpha(i==0?hue:fg,.55f+.45f*t));
             }
-            txt(st.system.checkedAt<0?L"Трафик · нет данных":L"Сейчас  ↓ "+fmt(st.system.netDownMbps)+L"   ↑ "+fmt(st.system.netUpMbps)+L" Мбит/с",25,110,328,24,12,fg);
-            txt(d.failed?L"Ошибка теста · повторите":d.running?L"Яндекс · идёт замер…":d.at.empty()?L"Нет данных":L"Замер "+d.at,25,138,181,26,10,mut);
-            box(211,136,136,29,true,6);mid(d.running?L"Измеряем…":remain?L"Через "+std::to_wstring(remain)+L" с":L"Измерить",215,136,128,29,11,hue);
+            txt(st.system.checkedAt<0?UiPair(L"Трафик · нет данных",L"Traffic · no data"):UiPair(L"Сейчас  ↓ ",L"Now  ↓ ")+fmt(st.system.netDownMbps)+L"   ↑ "+fmt(st.system.netUpMbps)+UiPair(L" Мбит/с",L" Mbps"),25,110,328,24,12,fg);
+            txt(d.failed?UiPair(L"Ошибка теста · повторите",L"Test failed · retry"):d.running?UiPair(L"Яндекс · идёт замер…",L"Yandex · testing…"):d.at.empty()?UiPair(L"Нет данных",L"No data"):UiPair(L"Замер ",L"Test ")+d.at,25,138,181,26,10,mut);
+            box(211,136,136,29,true,6);mid(d.running?UiPair(L"Измеряем…",L"Testing…"):remain?UiPair(L"Через ",L"In ")+std::to_wstring(remain)+UiPair(L" с",L" s"):UiPair(L"Измерить",L"Test"),215,136,128,29,11,hue);
         }else if(card==11){
-          if(auto view=Panel::read()){
-            box(22,12,60,27,false,0);mid(L"Назад",23,12,58,27,11,hue);
+          if(CityPicker::active){
+            CityPicker::View v;{std::lock_guard guard(CityPicker::mu);v=CityPicker::data;}
+            box(22,11,60,27);mid(UiPair(L"Назад",L"Back"),22,11,60,27,11,hue);
+            mid(UiPair(L"Город",L"City"),86,11,110,27,13,fg);
+            bool ip=settings.weatherCity.empty();
+            box(203,11,149,27,ip);mid(ip?UiPair(L"✓ По IP",L"✓ By IP"):UiPair(L"Определять по IP",L"Detect by IP"),203,11,149,27,11,hue);
+            box(22,43,251,28);
+            txt(v.query.empty()?UiPair(L"Введите город…",L"Enter city…"):v.query.substr(v.query.size()>22?v.query.size()-22:0)+L"│",31,43,236,28,12,v.query.empty()?mut:fg);
+            box(279,43,73,28,true);mid(UiPair(L"Найти",L"Search"),279,43,73,28,11,hue);
+            if(v.rows.empty())mid(v.status.empty()?UiPair(L"Enter для поиска · Esc для выхода",L"Enter to search · Esc to exit"):v.status,23,91,326,36,11,mut);
+            int w=v.rows.size()>3?288:330;
+            for(int j=0;j<3&&v.page*3+j<int(v.rows.size());++j){
+                auto& r=v.rows[v.page*3+j];float y=75+j*30.f;
+                box(22,y,w,28);
+                txt(r.name,30,y,122,28,11.5f,fg);txt(r.region,157,y,w-141,28,11,mut);
+            }
+            if(v.rows.size()>3){box(316,75,36,88);mid(L"›",316,75,36,88,18,hue);}
+          }else if(auto view=Panel::read()){
+            box(22,12,60,27,false,0);mid(UiPair(L"Назад",L"Back"),23,12,58,27,11,hue);
             mid(view->title,86,12,177,27,13,fg);
             if(view->pages>1){
               box(268,12,27,27,false,1);mid(L"‹",268,11,27,27,17,hue);
@@ -27833,8 +28140,12 @@ private:
                 }
             }
           }else{
-          title(L"Настройки",L"Luma Island  ·  1.0.5");
-          const wchar_t* labels[]={L"Управление  ›",L"Все параметры  ›",autoMeter?L"Замер · 10 мин":L"Замер · вручную",L"Звук · Skydive",L"Виджеты",L"KDE Connect"};
+          title(UiPair(L"Настройки",L"Settings"),L"");
+          box(166,10,186,27,false,7);
+          auto city=settings.weatherCity;
+          auto cut=city.find(L"|");
+          mid(city.empty()?UiPair(L"Город · по IP  ›",L"City · by IP  ›"):UiPair(L"Город · ",L"City · ")+city.substr(cut==city.npos?0:cut+1,14)+L"  ›",169,10,180,27,11,hue);
+          const wchar_t* labels[]={UiPair(L"Управление  ›",L"Controls  ›"),UiPair(L"Все параметры  ›",L"All settings  ›"),autoMeter?UiPair(L"Замер · 10 мин",L"Test · 10 min"):UiPair(L"Замер · вручную",L"Test · manual"),UiPair(L"Звук · Skydive",L"Audio · Skydive"),UiPair(L"Виджеты",L"Widgets"),L"KDE Connect"};
           for(int i=0;i<6;i++){
               float x=i%2?191:22,y=40+(i/2)*43.f;
               box(x,y,161,36,i<2||(i==2&&autoMeter),i);
@@ -27843,9 +28154,9 @@ private:
           }
         }else{
 
-            title(L"Телефоны",d.kdeReady?L"KDE Connect ›":L"KDE Connect · нет связи");
+            title(UiPair(L"Телефоны",L"Phones"),d.kdeReady?L"KDE Connect ›":UiPair(L"KDE Connect · нет связи",L"KDE Connect · offline"));
             int n=int(d.mobiles.size()),first=n?d.mobilePage%n:0;
-          if(!n){txt(L"Нет данных · нужен KDE Connect",24,48,328,32,13,mut);txt(L"На ПК и телефоне откройте приложение",24,82,330,21,11,fg);txt(L"в одной сети и подтвердите сопряжение.",24,104,330,21,11,fg);}
+          if(!n){txt(UiPair(L"Нет данных · нужен KDE Connect",L"No data · KDE Connect required"),24,48,328,32,13,mut);txt(UiPair(L"На ПК и телефоне откройте приложение",L"Open the app on both devices"),24,82,330,21,11,fg);txt(UiPair(L"в одной сети и подтвердите сопряжение.",L"on the same network and pair them."),24,104,330,21,11,fg);}
             for(int i=0;i<std::min(n,3);++i){
               auto&p=d.mobiles[(first+i)%n];
               int power=NowSeconds()-p.seen<900?p.power:-1;
@@ -27859,12 +28170,12 @@ private:
               box(22,y,330,h,power>=0&&!stale);
               txt(p.name,34,y+(n<=2?2:0),214,n<=2?22:h,12,fg);
               if(n<=2){
-                auto status=power<0?(p.kde&&!p.online?L"Нет связи":p.kde?L"Ожидание заряда":L"Нет данных"):fromBt?L"Bluetooth":stale?L"Ранее":p.charging?L"Заряжается":p.viaKde?L"Обновлено":L"Нет данных";
+                auto status=power<0?(p.kde&&!p.online?UiPair(L"Нет связи",L"Offline"):p.kde?UiPair(L"Ожидание заряда",L"Waiting for battery"):UiPair(L"Нет данных",L"No data")):fromBt?L"Bluetooth":stale?UiPair(L"Ранее",L"Earlier"):p.charging?UiPair(L"Заряжается",L"Charging"):p.viaKde?UiPair(L"Обновлено",L"Updated"):UiPair(L"Нет данных",L"No data");
                 txt(std::wstring(status)+(power>=0&&!fromBt?L" · "+clockAt(p.seen):L""),34,y+22,216,20,11,mut);
               }
-              txt(power>=0?fmt(power,0)+L"%"+(stale&&n>2?L" ранее":L""):L"Нет данных",245,y,95,h,power>=0?17:11,stale||power<0?mut:fg,2);
+              txt(power>=0?fmt(power,0)+L"%"+(stale&&n>2?UiPair(L" ранее",L" earlier"):L""):UiPair(L"Нет данных",L"No data"),245,y,95,h,power>=0?17:11,stale||power<0?mut:fg,2);
             }
-          txt(n>3?L"Ещё устройства  ›":L"Добавить телефон в KDE Connect  ›",25,141,326,25,11,mut);
+          txt(n>3?UiPair(L"Ещё устройства  ›",L"More devices  ›"):UiPair(L"Добавить телефон в KDE Connect  ›",L"Add phone in KDE Connect  ›"),25,141,326,25,11,mut);
         }
         target_->SetTransform(old);
     }
@@ -28290,30 +28601,34 @@ private:
         auto icon=[&](int app,float x,float y,float z){
             if(PlayerLaunch::ready.load() && PlayerLaunch::icons[app]){
                 DrawBitmapPixels(*PlayerLaunch::icons[app],{x-z,y-z,x+z,y+z},launchIcons_[app],launchGen_[app]);
-            }else label(app==1?L"S":L"Я",x-z,y-z,2*z,2*z,z);
+            }else label(app==1?L"S":UiPair(L"Я",L"Y"),x-z,y-z,2*z,2*z,z);
         };
         auto chip=[&](int app,float x,const wchar_t* t){
             auto box=D2D1::RoundedRect({x,130,x+158,166},18,18);
             paint->SetColor(WithAlpha(base,.63f));target_->FillRoundedRectangle(box,paint);
             paint->SetColor(WithAlpha(ink,.10f));target_->FillRoundedRectangle(box,paint);
             paint->SetColor(WithAlpha(ink,.23f));target_->DrawRoundedRectangle(box,paint,.8f);
-            if(app)icon(app,x+(app==1?39:28),148,12);
+            if(app)icon(app,x+23,148,12);
+            if(app&&!PlayerLaunch::installed(app)){
+                label(UiPair(L"Не установлено",L"Not installed"),x+39,130,113,36,10);
+                return;
+            }
             if(app && PlayerLaunch::opened(app)){
                 paint->SetColor(WithAlpha(base,.45f));target_->FillRoundedRectangle(box,paint);
-                label(L"Открыто",x+28,130,130,36,11);
-            }else label(t,x+(app?28:0),130,app?130:158,36,12);
+                label(UiPair(L"Открыто",L"Open"),x+35,130,118,36,11);
+            }else label(t,x+(app?35:0),130,app?118:158,36,12);
         };
         if(service){
             paint->SetColor(WithAlpha(base,.25f));target_->FillRectangle({0,0,380,184},paint);
             icon(service,60,63,26);
-            label(service==1?L"Spotify":L"Я. Музыка",95,30,244,37,18);
-            label(NowSeconds()-PlayerLaunch::started.load()<45?L"Подключаем плеер…":L"Включи трек в приложении",86,67,265,30,11);
-            chip(0,24,L"К часам");chip(0,192,L"Воспроизвести");
+            label(service==1?L"Spotify":UiPair(L"Я. Музыка",L"Yandex Music"),95,30,244,37,18);
+            label(NowSeconds()-PlayerLaunch::started.load()<45?UiPair(L"Подключаем плеер…",L"Connecting…"):UiPair(L"Включи трек в приложении",L"Play a track in the app"),86,67,265,30,11);
+            chip(0,24,UiPair(L"К часам",L"Clock"));chip(0,192,UiPair(L"Воспроизвести",L"Play"));
         }else{
         line(timeText,timeDashboardFormat_.Get(),25,ty,suffix.empty()?197.f:164.f,70,ink);
         if(!suffix.empty())line(suffix,dateDashboardFormat_.Get(),190,ty+7,32,23,ink);
         line(dateText,dateDashboardFormat_.Get(),25,dy,197,23,WithAlpha(ink,.87f));
-        chip(2,24,L"Я. Музыка");chip(1,192,L"Spotify");
+        chip(2,24,UiPair(L"Я. Музыка",L"Yandex Music"));chip(1,192,L"Spotify");
         }
         target_->SetTransform(original);
 
@@ -29116,6 +29431,33 @@ private:
                                   D2D1::Point2F(cx + MediaLayout::kControlSpacing, cy),
                                   now);
                 DrawSourceDock(state, rect, now);  // stays still during a switch
+                int repeat=state.media.repeat;
+                const bool yandex=PlayerLaunch::matches(2,state.media.sourceAppUserModelId);
+                if(yandex&&repeat<0)repeat=yandexRepeat.load();
+                if(repeat>=0||yandex||PlayerLaunch::matches(1,state.media.sourceAppUserModelId)){
+                    const bool mini=state.mediaSources.size()>1;
+                    const float x=rect.left+(mini?80:27);
+                    auto color=repeat>0?material_.accent:material_.textPrimary;
+                    auto bg=AcquireBrush(WithAlpha(color,repeat>0?.22f:.09f));
+                    if(bg)target_->FillRoundedRectangle(D2D1::RoundedRect({x,cy-14,x+(mini?28:76),cy+14},14,14),bg);
+                    auto ink=WithAlpha(color,repeat<0?.48f:.97f);
+                    auto pen=AcquireBrush(ink);
+                    if(pen)for(float sign:{1.f,-1.f}){
+                        auto point=[&](float a,float b){return D2D1::Point2F(x+(mini?14:16)+sign*a,cy+sign*b);};
+                        auto line=[&](float a,float b,float c,float d){target_->DrawLine(point(a,b),point(c,d),pen,1.55f);};
+                        line(-6,1,-6,-2);line(-6,-2,-4,-4);line(-4,-4,5,-4);
+                        line(2,-7,5,-4);line(2,-1,5,-4);
+                    }
+                    const wchar_t* label=repeat<0?L"—":repeat==0?UiPair(L"Выкл.",L"Off"):repeat==1?UiPair(L"Все",L"All"):UiPair(L"Трек",L"One");
+                    if(mini&&repeat==2){
+                        auto chip=AcquireBrush(material_.textPrimary);
+                        if(chip)target_->FillEllipse(D2D1::Ellipse({x+23,cy-9},6,6),chip);
+                        SkyUI::FittedText(SkyUiFor(settings,1),L"1",9,DWRITE_FONT_WEIGHT_BOLD,
+                          {x+17,cy-15,x+29,cy-3},material_.base,DWRITE_TEXT_ALIGNMENT_CENTER);
+                    }
+                    if(!mini)SkyUI::FittedText(SkyUiFor(settings,1),label,11,DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                        {x+24,cy-14,x+72,cy+14},ink,DWRITE_TEXT_ALIGNMENT_CENTER);
+                }
                 if(int app=PlayerLaunch::service(state.media.sourceAppUserModelId)){
                     float left=rect.right-103;
                     auto pill=D2D1::RoundedRect({left,cy-14,left+76,cy+14},14,14);
@@ -29250,8 +29592,11 @@ private:
                 } else {
                     std::wstring title=m.title;
                     if(!m.artist.empty())title+=(title.empty()?L"":L"  ·  ")+m.artist;
-                    SkyUI::FittedText(SkyUiFor(settings,1),title,12,DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                         label,D2D1::ColorF(0xffffff),DWRITE_TEXT_ALIGNMENT_LEADING);
+                    if(lastPillFrame_>=0 && m.playing && !TransferReducedMotion())
+                        pillElapsed_+=std::clamp(now-lastPillFrame_,0.,.1);
+                    lastPillFrame_=now;
+                    DrawMarqueeText(title,label,textFormat_.Get(),AcquireBrush(D2D1::ColorF(0xffffff)),
+                                    pillElapsed_,19.f,marqueePillCache_);
                 }
             }
 
@@ -29587,9 +29932,7 @@ private:
             if (state.media.playing && state.media.lastUpdatedTicks > 0) {
                 posSec += (GetTickCount64() - state.media.lastUpdatedTicks) / 1000.0;
             }
-            if (state.media.playing) {
-                posSec += LyricsLookaheadSec();
-            }
+            posSec += LyricsLookaheadSec();
             const int64_t posMs = std::max<int64_t>(0, static_cast<int64_t>(posSec * 1000.0));
 
             int lo = 0;
@@ -29866,10 +30209,8 @@ private:
             if (state.media.playing && state.media.lastUpdatedTicks > 0) {
                 posSec += (GetTickCount64() - state.media.lastUpdatedTicks) / 1000.0;
             }
-            if (state.media.playing) {
-                posSec += LyricsLookaheadSec();
-                            }
-                            const int64_t posMs = std::max<int64_t>(0, static_cast<int64_t>(posSec * 1000.0));
+            posSec += LyricsLookaheadSec();
+            const int64_t posMs = std::max<int64_t>(0, static_cast<int64_t>(posSec * 1000.0));
 
             int lo = 0;
             int hi = static_cast<int>(lines.size());
@@ -30038,10 +30379,8 @@ private:
             if (state.media.playing && state.media.lastUpdatedTicks > 0) {
                 posSec += (GetTickCount64() - state.media.lastUpdatedTicks) / 1000.0;
             }
-            if (state.media.playing) {
-                posSec += LyricsLookaheadSec();
-                            }
-                            posMs = std::max<int64_t>(0, static_cast<int64_t>(posSec * 1000.0));
+            posSec += LyricsLookaheadSec();
+            posMs = std::max<int64_t>(0, static_cast<int64_t>(posSec * 1000.0));
 
             // Binary search for the last line whose timestamp has passed.
             int lo = 0;
@@ -30106,8 +30445,8 @@ private:
             return;
         }
 
-        // Quick ease-out-cubic transition (~0.30s).
-        constexpr double kAnimSec = 0.30;
+        // Keep short lines readable at their timestamp.
+        constexpr double kAnimSec = 0.14;
         constexpr float kSlidePx = 18.0f;
         const float t = TransferReducedMotion()?1.f:Clamp(static_cast<float>((now - collapsedLyricAnimStart_) / kAnimSec), 0.0f, 1.0f);
         if(t<1.f)g_contentDirty=true;
@@ -32105,7 +32444,7 @@ private:
     void DrawAlbumArt(const MediaSnapshot& media, D2D1_RECT_F rect, double now, float radius = 9.0f, bool drawBadge = true) {
         const bool spin=pillCoverAnim_ && Assist::spinningSource.load()!=0 && media.art;
         if(spin){radius=(rect.right-rect.left)*.5f;
-           if(media.playing&&lastSpin_>=0)discAngle_=std::fmod(discAngle_+float(std::clamp(now-lastSpin_,0.,.1)*12.),360.f);
+           if(media.playing&&lastSpin_>=0)discAngle_=std::fmod(discAngle_+float(std::clamp(now-lastSpin_,0.,.1)*30.),360.f);
         }lastSpin_=now;
         ComPtr<ID2D1Geometry> mask = GetShapeGeometry(rect, radius, false);
         ID2D1Layer* layer = AcquireLayer();
@@ -32140,20 +32479,16 @@ private:
             }
         }
 
-        if (drawBadge && media.sourceIcon && artBadgeAlpha_ > 0.01f) {
-            D2D1_RECT_F badge = D2D1::RectF(rect.right - 24, rect.bottom - 22,
-                                           rect.right - 3, rect.bottom - 3);
-            DrawCircularBitmapPixels(*media.sourceIcon,
-                                     D2D1::Point2F((badge.left + badge.right) * 0.5f,
-                                                   (badge.top + badge.bottom) * 0.5f),
-                                     9.5f, mediaSourceIconBitmap_,
-                                     mediaSourceIconGeneration_, 0.98f * artBadgeAlpha_);
-        }
+        if (roundedClip) target_->PopLayer();
+        else target_->PopAxisAlignedClip();
 
-        if (roundedClip) {
-            target_->PopLayer();
-        } else {
-            target_->PopAxisAlignedClip();
+        // Composite the app icon outside the rotating cover mask.
+        if(drawBadge&&media.art&&media.sourceIcon&&artBadgeAlpha_>.01f){
+            const float x=rect.right-8.f,y=rect.bottom-8.f;
+            auto edge=AcquireBrush(D2D1::ColorF(0x121318,.86f*artBadgeAlpha_));
+            if(edge)target_->FillEllipse(D2D1::Ellipse({x,y},11.5f,11.5f),edge);
+            DrawBitmapPixels(*media.sourceIcon,{x-10,y-10,x+10,y+10},mediaSourceIconBitmap_,
+                             mediaSourceIconGeneration_,artBadgeAlpha_);
         }
     }
 
@@ -32297,7 +32632,13 @@ private:
             std::fabs(cache.wrapWidth - wrapHeight) > 0.01f || !cache.layout) {
             cache.layout.Reset();
             dwriteFactory_->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()),
-                                             format, 2000.0f, wrapHeight, &cache.layout);
+                                             format, &cache==&marqueePillCache_?32768.f:2000.f, wrapHeight, &cache.layout);
+            if(cache.layout && &cache==&marqueePillCache_){
+                cache.layout->SetFontSize(12.f,{0,static_cast<UINT32>(text.size())});
+                cache.layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                cache.layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                cache.layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            }
             cache.firstDraw = now;
             cache.text = text;
             cache.format = format;
@@ -32470,7 +32811,7 @@ private:
             ? D2D1::RectF(tx, cy - 2.0f, rect.right - 14.0f, cy + 15.0f)
             : D2D1::RectF(tx, cy - 1.0f, rect.right - 14.0f, cy + 16.0f);
         textBrush_->SetOpacity(0.95f);
-        DrawMarqueeText(state.notification.title.empty() ? L"Уведомление" : state.notification.title,
+        DrawMarqueeText(state.notification.title.empty() ? UiPair(L"Уведомление",L"Notification") : state.notification.title,
                         titleRect, textFormat_.Get(), textBrush_.Get(), now, 28.0f, marqueeNotificationCache_);
         textBrush_->SetOpacity(0.90f);
 
@@ -32622,16 +32963,16 @@ private:
         const float tx = badge.right + 14;
         mutedBrush_->SetOpacity(0.50f);
         std::wstring label = state.timer.justFinished
-            ? (state.timer.isBreak ? L"Перерыв окончен" : L"Сеанс завершён")
-            : (state.timer.isBreak ? L"Перерыв" : L"Фокус");
+            ? (state.timer.isBreak ? UiPair(L"Перерыв окончен",L"Break over") : UiPair(L"Сеанс завершён",L"Session complete"))
+            : (state.timer.isBreak ? UiPair(L"Перерыв",L"Break") : UiPair(L"Фокус",L"Focus"));
         if (state.timer.autoCycle && state.timer.cycleCount > 0) {
             if (state.timer.justFinished) {
-                label = L"Цикл завершён";
+                label = UiPair(L"Цикл завершён",L"Cycle complete");
             } else if (state.timer.finalBreak) {
-                label = L"Длинный перерыв";
+                label = UiPair(L"Длинный перерыв",L"Long break");
             } else {
                 // "Focus 2/4": which session of the run this is.
-                label = std::wstring(Loc(state.timer.isBreak ? L"Перерыв" : L"Фокус")) + L" " +
+                label = std::wstring(Loc(state.timer.isBreak ? UiPair(L"Перерыв",L"Break") : UiPair(L"Фокус",L"Focus"))) + L" " +
                         std::to_wstring(state.timer.cycleIndex) + L"/" +
                         std::to_wstring(state.timer.cycleCount);
             }
@@ -32671,11 +33012,11 @@ private:
 
         if (state.capsLock.isNumEvent) {
             glyph = L"1";
-            label = L"Цифры";
+            label = UiPair(L"Цифры",L"Num Lock");
             isOn = state.capsLock.numOn;
         } else {
             glyph = L"A";
-            label = L"Заглавные";
+            label = UiPair(L"Заглавные",L"Caps Lock");
             isOn = state.capsLock.capsOn;
         }
 
@@ -32761,7 +33102,7 @@ private:
         const float progress = remaining / ttl;
 
         mutedBrush_->SetOpacity(0.50f);
-        std::wstring label = connected ? L"Устройство подключено" : L"Устройство отключено";
+        std::wstring label = connected ? UiPair(L"Устройство подключено",L"Device connected") : UiPair(L"Устройство отключено",L"Device disconnected");
         D2D1_RECT_F labelRect = showBar
             ? D2D1::RectF(tx, cy - 18.0f, rect.right - 14.0f, cy - 2.0f)
             : D2D1::RectF(tx, cy - 16.0f, rect.right - 14.0f, cy - 1.0f);
@@ -32771,7 +33112,7 @@ private:
 
         textBrush_->SetOpacity(0.95f);
         const std::wstring& name = state.device.deviceName.empty()
-            ? (state.device.isBluetoothLike ? std::wstring(L"Bluetooth") : std::wstring(L"Устройство USB"))
+            ? (state.device.isBluetoothLike ? std::wstring(L"Bluetooth") : std::wstring(UiPair(L"Устройство USB",L"USB device")))
             : state.device.deviceName;
         D2D1_RECT_F nameRect = showBar
             ? D2D1::RectF(tx, cy - 2.0f, rect.right - 14.0f, cy + 15.0f)
@@ -32995,7 +33336,7 @@ private:
         if (lowAlert) {
             label = Loc(L"Battery low");
         } else {
-            label = std::wstring(Loc(L"Bluetooth")) + (connected ? L" · подключено" : L" · отключено");
+            label = std::wstring(Loc(L"Bluetooth")) + (connected ? UiPair(L" · подключено",L" · connected") : UiPair(L" · отключено",L" · disconnected"));
         }
         D2D1_RECT_F labelRect = showBar
             ? D2D1::RectF(tx, cy - 18.0f, rightEdge, cy - 2.0f)
@@ -33011,7 +33352,7 @@ private:
 
         textBrush_->SetOpacity(0.95f);
         const std::wstring& name = state.bluetoothDevice.deviceName.empty()
-            ? std::wstring(L"Устройство Bluetooth")
+            ? std::wstring(UiPair(L"Устройство Bluetooth",L"Bluetooth device"))
             : state.bluetoothDevice.deviceName;
         D2D1_RECT_F nameRect = showBar
             ? D2D1::RectF(tx, cy - 2.0f, rightEdge, cy + 15.0f)
@@ -33444,7 +33785,7 @@ private:
                                mutedBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
             if (LookupHasRecentRows(rows)) {
                 smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
-                const wchar_t* clear = L"Очистить";
+                const wchar_t* clear = UiPair(L"Очистить",L"Clear");
                 DrawOneLine(clear, static_cast<UINT32>(wcslen(clear)), smallTextFormat_.Get(), band,
                                    mutedBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
                 smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
@@ -33727,12 +34068,12 @@ private:
             std::wstring label = Loc(L"Song recognition");
             std::wstring text;
             if (busy) {
-                label += L"  ·  " + std::wstring(Loc(sid.micSource ? L"Microphone" : L"Звук компьютера"));
+                label += L"  ·  " + std::wstring(Loc(sid.micSource ? L"Microphone" : UiPair(L"Звук компьютера",L"System audio")));
                 if (sid.status == SongIdStatus::Listening) {
                     const int remaining = std::max(
                         0, static_cast<int>(std::ceil(sid.listenSeconds - (now - sid.startedAt))));
                     text = Loc(L"Listening…");
-                    if (remaining > 0) text += L"  " + std::to_wstring(remaining) + L" с";
+                    if (remaining > 0) text += L"  " + std::to_wstring(remaining) + UiPair(L" с",L" s");
                 } else {
                     text = Loc(L"Matching…");
                 }
@@ -33825,7 +34166,7 @@ private:
         const float tx = badge.right + 14;
         D2D1_RECT_F labelRect = D2D1::RectF(tx, cy - 16.0f, rect.right - 14.0f, cy - 1.0f);
         mutedBrush_->SetOpacity(0.50f);
-        std::wstring label = state.battery.charging ? L"Питание подключено" : L"Низкий заряд";
+        std::wstring label = state.battery.charging ? UiPair(L"Питание подключено",L"Power connected") : UiPair(L"Низкий заряд",L"Low battery");
         DrawOneLine(label.c_str(), static_cast<UINT32>(label.size()),
                            smallTextFormat_.Get(), labelRect, mutedBrush_.Get(),
                            D2D1_DRAW_TEXT_OPTIONS_CLIP);
@@ -33833,8 +34174,8 @@ private:
         wchar_t value[128] = {};
         if (state.battery.secondsRemaining != BATTERY_LIFE_UNKNOWN && !state.battery.charging) {
             const DWORD minutes = state.battery.secondsRemaining / 60;
-            if(minutes >= 60) swprintf_s(value, ARRAYSIZE(value), L"%d%% · %lu ч %02lu мин", state.battery.percent, minutes / 60, minutes % 60);
-            else swprintf_s(value, ARRAYSIZE(value), L"%d%% · %lu мин", state.battery.percent, minutes);
+            if(minutes >= 60) swprintf_s(value, ARRAYSIZE(value), UiPair(L"%d%% · %lu ч %02lu мин",L"%d%% · %lu h %02lu min"), state.battery.percent, minutes / 60, minutes % 60);
+            else swprintf_s(value, ARRAYSIZE(value), UiPair(L"%d%% · %lu мин",L"%d%% · %lu min"), state.battery.percent, minutes);
         } else {
             swprintf_s(value, ARRAYSIZE(value), L"%d%%", state.battery.percent);
         }
@@ -33904,7 +34245,8 @@ private:
     ComPtr<ID2D1SolidColorBrush> camDotBrush_;
     ComPtr<ID2D1SolidColorBrush> camGlowBrush_;
     ComPtr<ID2D1SolidColorBrush> scratchColorBrush_;
-    MarqueeLayoutCache marqueeTitleCache_;
+    MarqueeLayoutCache marqueeTitleCache_, marqueePillCache_;
+    double lastPillFrame_=-1, pillElapsed_=0;
     MarqueeLayoutCache marqueeArtistCache_;
     MarqueeLayoutCache marqueeAlbumCache_;
     MarqueeLayoutCache marqueeClipboardCache_;
@@ -34707,7 +35049,7 @@ void LoadFileTray() {
             item.name = FileTrayStore::Unescape(rest.substr(0, tab));
             item.text = FileTrayStore::Unescape(rest.substr(tab + 1));
             if (item.text.empty()) continue;
-            if (item.name.empty()) item.name = L"Текст";
+            if (item.name.empty()) item.name = UiPair(L"Текст",L"Lyrics");
         } else if (line[0] == 'F') {
             item.path = FileTrayStore::Unescape(line.substr(2));
             if (item.path.empty()) continue;
@@ -34910,7 +35252,7 @@ void AddTextToFileTray(const std::wstring& rawText) {
     FileTrayItem item;
     item.isText = true;
     item.text = std::move(text);
-    item.name = preview.empty() ? std::wstring(L"Текст") : preview;
+    item.name = preview.empty() ? std::wstring(UiPair(L"Текст",L"Lyrics")) : preview;
 
     g_fileTrayScroll.store(0, std::memory_order_relaxed);  // show the newest snippet
 
@@ -35249,7 +35591,7 @@ bool CopyFileToClipboard(HWND, const std::wstring& path, bool quiet) {
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
         const size_t slash = path.find_last_of(L"\\/");
         LocalTransfer::SetPill(DropMode::Error, slash == std::wstring::npos ? path : path.substr(slash + 1),
-                            L"Файл перемещён или удалён", 5.0);
+                            UiPair(L"Файл перемещён или удалён",L"File moved or deleted"), 5.0);
         return false;
     }
     std::lock_guard lock(g_clipCopyMutex);
@@ -35330,10 +35672,10 @@ void ApplyClipboardPayload(HWND hwnd, const ClipPayload& p) {
         CloseClipboard();
     }
     if (!ok) {
-        LocalTransfer::SetPill(DropMode::Error, name, L"Буфер занят · повторите попытку", 5.0);
+        LocalTransfer::SetPill(DropMode::Error, name, UiPair(L"Буфер занят · повторите попытку",L"Clipboard busy · retry"), 5.0);
     } else if (!p.quiet) {
-        LocalTransfer::SetPill(DropMode::Info, name, p.dib.empty() ? L"Скопировано · вставьте в папку, чат или письмо"
-                                                                : L"Скопировано · можно вставить", 4.0);
+        LocalTransfer::SetPill(DropMode::Info, name, p.dib.empty() ? UiPair(L"Скопировано · вставьте в папку, чат или письмо",L"Copied · paste in a folder, chat or email")
+                                                                : UiPair(L"Скопировано · можно вставить",L"Copied · ready to paste"), 4.0);
     }
 }
 
@@ -35801,7 +36143,7 @@ void ClipCopyBack(HWND hwnd, uint64_t id) {
         CloseClipboard();
     }
     if (!ok) {
-        LocalTransfer::SetPill(DropMode::Error, L"Не удалось скопировать", L"Буфер занят · повторите попытку", 4.0);
+        LocalTransfer::SetPill(DropMode::Error, UiPair(L"Не удалось скопировать",L"Copy failed"), UiPair(L"Буфер занят · повторите попытку",L"Clipboard busy · retry"), 4.0);
         return;
     }
     // Avoid adding our own copy to history.
@@ -36176,13 +36518,13 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 if (lParam) {
                     auto* hdr = reinterpret_cast<DEV_BROADCAST_HDR*>(lParam);
                     if (hdr->dbch_devicetype == DBT_DEVTYP_VOLUME) {
-                        devName = L"USB-накопитель";
+                        devName = UiPair(L"USB-накопитель",L"USB drive");
                     } else if (hdr->dbch_devicetype == DBT_DEVTYP_PORT) {
-                        devName = L"COM-устройство";
+                        devName = UiPair(L"COM-устройство",L"COM device");
                     } else {
                         // Generic/Bluetooth OEM
                         isBt = true;
-                        devName = L"Устройство Bluetooth";
+                        devName = UiPair(L"Устройство Bluetooth",L"Bluetooth device");
                     }
                 }
 
@@ -36253,30 +36595,42 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         }
 
         case WM_KEYDOWN:
+            if(CityPicker::active){if(wParam==VK_ESCAPE)CityPicker::close();return 0;}
             if (HandleLookupKeyDown(hwnd, wParam)) return 0;
             break;
 
         case WM_CHAR:
+            if(CityPicker::active){CityPicker::input(wchar_t(wParam));return 0;}
             if (HandleLookupChar(static_cast<wchar_t>(wParam))) return 0;
             break;
 
         case WM_KILLFOCUS:
+            if(CityPicker::active)CityPicker::close();
             // Clicked another window / Alt+Tab / Win key: the search is over.
             if (g_lookupUi.open) {
                 CloseLookupPanel(hwnd);
             }
             return 0;
 
+        case WM_COPYDATA:
+            if(Assist::helper&&HWND(wParam)==Assist::helper&&lParam)YandexBridge::receive(*reinterpret_cast<COPYDATASTRUCT*>(lParam));
+            return TRUE;
         case Assist::msg:
             if(wParam==35){Panel::aiState=int(lParam);SetPropW(hwnd,L"LayoutState",(HANDLE)(lParam+1));if(Panel::read())Panel::refresh();return 0;} if(wParam==31){Panel::slot=int(lParam)-1;if(Panel::read())Panel::refresh();return 0;}
             if(wParam==33){Panel::status=int(lParam);if(Panel::read())Panel::refresh();return 0;}
+            if(wParam==39){
+                int app=LOWORD(lParam),value=int(HIWORD(lParam))-1;
+                if(app>=1&&app<=2&&value<=10&&PlayerVolume::level[app].exchange(value)!=value)g_contentDirty=true;
+                return 0;
+            }
+            if(wParam==38){yandexRepeat=(lParam>=1&&lParam<=3)?int(lParam)-1:-1;g_contentDirty=true;return 0;}
             if(wParam==30){if(PlayerLaunch::openMask.exchange(int(lParam))!=int(lParam))g_contentDirty=true;return 0;}
             if(wParam==24&&((lParam&3)==1||(lParam&3)==2)){
                 const int app=int(lParam&3),gen=int(lParam>>2);
                 if(gen!=PlayerLaunch::generation.load())return 0;
                 std::thread([app,gen]{
                     try{winrt::init_apartment(winrt::apartment_type::multi_threaded);
-                        auto mgr=winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+                        auto mgr=AwaitMedia(winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager::RequestAsync());
                         int consecutive=0,tries=0;
                         for(int i=0;i<90;++i){
                             if(gen!=PlayerLaunch::generation.load())return;
@@ -36293,7 +36647,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                                         break;
                                     }
                                     if(tries<2 && i%3==0 && info.Controls().IsPlayEnabled()){
-                                        ++tries;session.TryPlayAsync().get();
+                                        ++tries;AwaitMedia(session.TryPlayAsync());
                                     }
                                 }
                             }catch(...){playing=false;}
@@ -36306,7 +36660,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     }catch(...){}
                     if(gen==PlayerLaunch::generation.load()&&PlayerLaunch::target.load()==app)Assist::send(24);
                 }).detach();return 0;}
-            if(wParam==0){Assist::helper=(HWND)lParam;FlushSongNotice();}
+            if(wParam==0){Assist::helper=(HWND)lParam;Assist::send(30);FlushSongNotice();}
             if(wParam==6&&Assist::cpu.exchange(int(lParam))==int(lParam))return 0;
             if(wParam==7){LoadSettings();g_forceFullPaint=true;}
             if(wParam==12)return PrepareTray(hwnd,int(lParam));
@@ -36458,7 +36812,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     if (fraction >= 0.0f) {
                         g_scrubDragFraction.store(fraction, std::memory_order_relaxed);
                         g_scrubbing = true;
-                        g_lastLiveSeekTime = 0.0;
+
                         SetCapture(hwnd);
                         g_layoutDirty = true;
                         return 0;
@@ -36491,18 +36845,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 g_scrubDragFraction.store(fraction, std::memory_order_relaxed);
                 g_layoutDirty = true;
 
-                const double now = NowSeconds();
-                if (now - g_lastLiveSeekTime.load(std::memory_order_relaxed) >= 0.15) {
-                    g_lastLiveSeekTime.store(now, std::memory_order_relaxed);
-                    int64_t endTicks = 0;
-                    {
-                        std::lock_guard lock(g_stateMutex);
-                        endTicks = g_state.media.endTicks;
-                    }
-                    if (endTicks > 0) {
-                        SeekMediaToTicks(static_cast<int64_t>(fraction * endTicks));
-                    }
-                }
+                // Preview during drag. Only commit the release point.
                 return 0;
             }
 
@@ -36659,7 +37002,10 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     g_scrubbing = false;
                     ReleaseCapture();
 
-                    const float finalFraction = Clamp(g_scrubDragFraction.load(std::memory_order_relaxed), 0.0f, 1.0f);
+                    const auto release=MediaContentFromClient(GET_X_LPARAM(lParam),GET_Y_LPARAM(lParam));
+                    float finalFraction=MediaScrubFractionUnbounded(release);
+                    if(finalFraction<0)finalFraction=g_scrubDragFraction.load();
+                    if(finalFraction<0.012f)finalFraction=0;
                     int64_t endTicks = 0;
                     {
                         std::lock_guard lock(g_stateMutex);
@@ -36751,7 +37097,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                             {
                                 std::lock_guard lock(g_stateMutex);
                                 g_state.drop.openArmed = true;
-                                g_state.drop.subtitle = L"Для запуска нажмите «Открыть» ещё раз";
+                                g_state.drop.subtitle = UiPair(L"Для запуска нажмите «Открыть» ещё раз",L"Click Open again to run");
                                 g_state.drop.expiresAt = NowSeconds() + 8.0;
                             }
                             g_layoutDirty = true;
@@ -36823,7 +37169,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     float x=cp.x*380.f/cp.width,y=cp.y*184.f/cp.height;
                     int app=PlayerLaunch::target.load();
                     if(y>=130&&y<=166&&((x>=24&&x<=182)||(x>=192&&x<=350))){
-                        if(!app&&PlayerLaunch::opened(x<190?2:1))return 0;
+                        if(!app&&(PlayerLaunch::opened(x<190?2:1)||!PlayerLaunch::installed(x<190?2:1)))return 0;
                         PlayerLaunch::select(app?(x<190?0:app):(x<190?2:1));
                         g_layoutDirty=true;g_contentDirty=true;g_forceFullPaint=true;
                         return 0;
@@ -36846,6 +37192,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     };
                     if (inRect(g_weatherChipHit) || inRect(g_weatherHeroHit)) {
                         g_weatherSkyPage = !g_weatherSkyPage;
+                        weatherSlideAt=NowSeconds();
                         g_layoutDirty = true;
                         return 0;
                     }
@@ -37001,6 +37348,9 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 if (mediaActive && currentTab == MediaTabIndex(settings)) {
                     const auto vp=MediaPlayerZonePoint(cp);
                     if(vp.valid&&vp.height>130&&!g_tabAnimating.load()&&fabsf(vp.y-MediaLayout::kControlsY)<=15){
+                        bool mini;
+                        {std::lock_guard guard(g_stateMutex);mini=g_state.mediaSources.size()>1;}
+                        if(vp.x>=(mini?80:27)&&vp.x<=(mini?108:103)){CycleRepeat();return 0;}
                         float dx=vp.x-vp.width+103;
                         if(dx>=0&&dx<=76){
                             int app;
@@ -37067,6 +37417,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             const ULONGLONG wheelNow = GetTickCount64();
             const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
             if (delta == 0) return 0;
+            if(CityPicker::active)return 0;
             if(auto panel=Panel::read();panel&&panel->pages>1&&DeckTab(settings)==11){
                 static int accumulated=0;accumulated+=delta;
                 if(abs(accumulated)>=WHEEL_DELTA){Panel::click(accumulated>0?1:2);accumulated=0;}
@@ -37640,6 +37991,7 @@ DWORD WINAPI RenderThreadProc(void*) {
         g_lyricsTabAvailable.store(
             kinds[0]==IslandKind::Media,
             std::memory_order_relaxed);
+        if(CityPicker::active&&DeckTab(*frameSettings)!=11)g_idleTab=OrderFor(*frameSettings,MediaMode()).index(11);
         if(int app=PlayerLaunch::target.load()){
             double age=now-PlayerLaunch::started.load();
             if(g_idleTab.load()!=0||age>55) PlayerLaunch::select(0);
@@ -37779,7 +38131,7 @@ DWORD WINAPI RenderThreadProc(void*) {
         }
 
         bool isHoverExpanded = frameSettings->expandOnHover ? hover : (hover && g_clickExpanded.load());
-        if(now<PlayerLaunch::holdUntil.load()&&!currentlyHidden)isHoverExpanded=true;
+        if((CityPicker::active||now<PlayerLaunch::holdUntil.load())&&!currentlyHidden)isHoverExpanded=true;
         if (currentlyHidden && !frameSettings->unhideOnHover) {
             isHoverExpanded = false;
         } else if (isHoverExpanded || hoverUnhides || pinned || isTransientAlert || unhideGraceActive) {
@@ -37960,7 +38312,10 @@ DWORD WINAPI RenderThreadProc(void*) {
         static int previousPanel=0;
         if(panel&&(panel!=previousPanel||now>=nextCheck)){
             if(panel<0)Assist::send(30);
-            else PlayerVolume::request(panel);
+            else {
+                PlayerVolume::request(panel);
+                if(panel==2&&snapshot.media.repeat<0)Assist::send(38,0);
+            }
             nextCheck=now+2;
         }
         previousPanel=panel;
@@ -39098,9 +39453,9 @@ void HandleTransferFinishes(std::vector<TrafficCollect::Finish> finishes, const 
     lastShown = now;
     if (settings.transferSound) PlaySoundW(L"Notification.Default", nullptr, SND_ALIAS | SND_ASYNC | SND_NODEFAULT);
     if (pending.size() > 1) {
-        std::wstring title = L"Загрузок завершено · " + std::to_wstring(pending.size());
+        std::wstring title = UiPair(L"Загрузок завершено · ",L"Downloads complete · ") + std::to_wstring(pending.size());
         std::wstring sub = pending.back().title;
-        if (pending.size() > 1) sub += L" и ещё " + std::to_wstring(pending.size() - 1);
+        if (pending.size() > 1) sub += UiPair(L" и ещё ",L" and ") + std::to_wstring(pending.size() - 1);
         pending.clear();
         LocalTransfer::SetPill(DropMode::Info, title, sub, 6.0);
         return;
@@ -39112,21 +39467,21 @@ void HandleTransferFinishes(std::vector<TrafficCollect::Finish> finishes, const 
                             L"steam://rungameid/" + std::to_wstring(f.steamAppId), PixelsRef());
         return;
     }
-    std::wstring sub = L"Загружено";
+    std::wstring sub = UiPair(L"Загружено",L"Downloaded");
     if (f.size > 0) sub += L" \u00B7 " + TransferCore::FormatSize(f.size);
     if (!f.source.empty()) sub += L" \u00B7 " + f.source;
     const TrafficCollect::FileFacts facts = f.path.empty() ? TrafficCollect::FileFacts() : TrafficCollect::StatFile(f.path);
     if (facts.ok && TrafficCollect::UsablePath(f.path)) {
         const bool risky = RunsCodeWhenOpened(f.path);
         const std::wstring title = risky ? TransferCore::SafeDisplay(TransferCore::LeafName(f.path)) : f.title;
-        LocalTransfer::SetPill(DropMode::Received, title, risky ? L"Программа · " + sub : sub, 8.0, f.path, std::wstring(),
+        LocalTransfer::SetPill(DropMode::Received, title, risky ? UiPair(L"Программа · ",L"App · ") + sub : sub, 8.0, f.path, std::wstring(),
                             LocalTransfer::IconForPath(f.path));
         if (risky) {
             std::lock_guard lock(g_stateMutex);
             g_state.drop.risky = true;
         }
     } else {
-        LocalTransfer::SetPill(DropMode::Info, f.title, f.size > 0 || !f.source.empty() ? L"Готово" + sub.substr(std::wstring_view(L"Загружено").size()) : L"Готово", 6.0);
+        LocalTransfer::SetPill(DropMode::Info, f.title, f.size > 0 || !f.source.empty() ? UiPair(L"Готово",L"Done") + sub.substr(std::wstring_view(UiPair(L"Загружено",L"Downloaded")).size()) : UiPair(L"Готово",L"Done"), 6.0);
     }
 }
 
@@ -39209,6 +39564,8 @@ bool StartThreads() {
 
     g_mediaThread = CreateThread(nullptr, 0, MediaThreadProc, nullptr, 0, nullptr);
     g_audioThread = CreateThread(nullptr, 0, AudioThreadProc, nullptr, 0, nullptr);
+    CityPicker::wake=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+    if(CityPicker::wake)CityPicker::worker=CreateThread(nullptr,0,CityPicker::run,nullptr,0,nullptr);
     g_weatherThread = CreateThread(nullptr, 0, WeatherThreadProc, nullptr, 0, nullptr);
     g_lyricsThread = CreateThread(nullptr, 0, LyricsThreadProc, nullptr, 0, nullptr);
 
@@ -39240,7 +39597,7 @@ void StopThreads() {
     g_running = false;
     WaitClipCopyThread();    // a received image being prepared for the clipboard
 
-    HANDLE handles[] = {g_renderThread, g_mediaThread, g_audioThread, g_weatherThread, g_lyricsThread, g_trafficThread, g_notificationThread, g_keyboardThread, g_mouseThread, g_bluetoothThread, Deck::jobs, Deck::pings, Rim::task};
+    HANDLE handles[] = {g_renderThread, g_mediaThread, g_audioThread, g_weatherThread, g_lyricsThread, g_trafficThread, g_notificationThread, g_keyboardThread, g_mouseThread, g_bluetoothThread, Deck::jobs, Deck::pings, Rim::task, CityPicker::worker};
     for (HANDLE handle : handles) {
         if (handle) {
             // A hung clipboard owner, menu or drag can block the UI thread.
@@ -39257,6 +39614,7 @@ void StopThreads() {
     g_renderThread = nullptr;
     g_mediaThread = nullptr;
     g_audioThread = nullptr;
+    if(CityPicker::wake){CloseHandle(CityPicker::wake);CityPicker::wake=nullptr;}
     g_weatherThread = nullptr;
     g_lyricsThread = nullptr;
     if(Deck::meterWake){CloseHandle(Deck::meterWake);Deck::meterWake=nullptr;}

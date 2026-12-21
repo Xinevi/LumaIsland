@@ -11,7 +11,7 @@ function Assert-Build { if($LASTEXITCODE){throw "Build failed with exit code $LA
 if(!$SkipNative){
  $rc=Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\rc.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
  if(!$rc){throw 'Windows SDK x64 resource compiler (rc.exe) required'}
- '1 ICON "island.ico"' | Set-Content out/island.rc -Encoding ascii
+ @('1 ICON "island.ico"','101 RCDATA "../assets/spotify.png"','102 RCDATA "../assets/yandex-music.png"') | Set-Content out/island.rc -Encoding ascii
  Push-Location out
  try{ & $rc.FullName /nologo /fo island.res island.rc; Assert-Build }finally{ Pop-Location }
  & "$Compiler\bin\clang++.exe" -std=c++23 -O2 -s -static -target x86_64-w64-mingw32 -municode -mwindows -DUNICODE -D_UNICODE -DWINVER=0x0A00 -D_WIN32_WINNT=0x0A00 -D_WIN32_IE=0x0A00 -DNTDDI_VERSION=0x0A000008 -D__USE_MINGW_ANSI_STDIO=0 -Wno-pragma-pack -Wno-pragma-system-header-outside-header src\Island.cpp out\island.res -lole32 -loleaut32 -lshcore -ld2d1 -ldwrite -ldwmapi -lgdi32 -luser32 -lshell32 -lruntimeobject -lwindowscodecs -lsetupapi -lwinhttp -lpdh -lwinmm -lcrypt32 -lws2_32 -liphlpapi -lversion -DWIN32_LEAN_AND_MEAN -luuid -o "$stage\Island.exe"
@@ -29,7 +29,7 @@ $core='Microsoft.Web.WebView2.Core.dll'
 $wf='Microsoft.Web.WebView2.WinForms.dll'
 Copy-Item "$Sdk\lib\net462\$core","$Sdk\lib\net462\$wf","$Sdk\runtimes\win-x64\native\WebView2Loader.dll","$Sdk\NOTICE.txt","$Sdk\LICENSE.txt","LICENSE","assets/Unbounded.ttf","assets/Unbounded-OFL.txt" $stage
 $flags=@('/nologo','/win32icon:out\island.ico','/codepage:65001','/optimize+','/platform:x64','/target:winexe','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll')
-& "$n\csc.exe" @flags /out:"$stage\IslandAssist.exe" /r:"$n\WPF\UIAutomationClient.dll" /r:"$n\WPF\UIAutomationTypes.dll" /r:"$n\WPF\WindowsBase.dll" /r:Accessibility.dll /r:System.Management.dll /r:Microsoft.CSharp.dll /resource:assets\release.pub,release.pub src\IslandAssist.cs src\Desktop.cs src\Tray.cs src\Labels.cs src\Update.cs src\Layout.cs
+& "$n\csc.exe" @flags /out:"$stage\IslandAssist.exe" /r:"$n\WPF\UIAutomationClient.dll" /r:"$n\WPF\UIAutomationTypes.dll" /r:"$n\WPF\WindowsBase.dll" /r:Accessibility.dll /r:System.Security.dll /r:System.Management.dll /r:Microsoft.CSharp.dll /resource:assets\release.pub,release.pub src\IslandAssist.cs src\Desktop.cs src\Tray.cs src\Labels.cs src\Update.cs src\Layout.cs
 Assert-Build
 & "$n\csc.exe" @flags /out:"$stage\IslandMeter.exe" /r:"$stage\$core" /r:"$stage\$wf" src\Meter.cs
 Assert-Build

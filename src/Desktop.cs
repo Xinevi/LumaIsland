@@ -226,36 +226,62 @@ sealed partial class IslandAssist {
   });
  }
 
+ static string AppExe(int app){
+  return app==1?Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),@"Spotify\Spotify.exe"):
+   Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"Programs\YandexMusic\Яндекс Музыка.exe");
+ }
+ static string PlayerId(int app){return app==1?"SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify":"ru.yandex.desktop.music";}
+ static bool InstalledPlayer(string file,string id){
+  if(File.Exists(file))return true;
+  dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
+  dynamic folder=shell.NameSpace("shell:AppsFolder");
+  return folder!=null&&folder.ParseName(id)!=null;
+ }
+ DateTime playerCheck;
+ int installMask,checkingApps;
+ void QueryPlayers(){
+  if(Interlocked.Exchange(ref checkingApps,1)!=0)return;
+  ThreadPool.QueueUserWorkItem(delegate{
+   try{
+    int open=(Find("Spotify")!=IntPtr.Zero?2:0)|(YandexWindows().Count!=0?4:0);
+    if(DateTime.UtcNow>=playerCheck){
+     int flags=128;
+     for(int i=1;i<=2;++i)if(InstalledPlayer(AppExe(i),PlayerId(i)))flags|=1<<(4+i);
+     installMask=flags;playerCheck=DateTime.UtcNow.AddSeconds(20);
+    }
+    if(!closing)Reply(30,open|installMask);
+   }catch{playerCheck=DateTime.MinValue;}
+   finally{Interlocked.Exchange(ref checkingApps,0);}
+  });
+ }
  void Launch(int app,int request){
   playerRequest=request;
   try{
-   var local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-   var roaming=Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-   string exe=app==1?Path.Combine(roaming,@"Spotify\Spotify.exe"):Path.Combine(local,@"Programs\YandexMusic\Яндекс Музыка.exe");
+   string exe=AppExe(app);
    var h=app==1?Find("Spotify"):YandexWindows().FirstOrDefault();
    if(h!=IntPtr.Zero)Front(h);
    else if(File.Exists(exe))Process.Start(exe,app==2?"--force-renderer-accessibility":"");
    else{
-    string id=app==1?"SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify":"ru.yandex.desktop.music";
+    string id=PlayerId(app);
     dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
     dynamic folder=shell.NameSpace("shell:AppsFolder");
-    if(folder==null||folder.ParseName(id)==null){Note("Приложение не найдено. Установите его и запустите первый трек.");return;}
+    if(folder==null||folder.ParseName(id)==null){playerCheck=DateTime.MinValue;QueryPlayers();Note(Tr("Приложение не установлено.","App not installed."));return;}
     Process.Start("explorer.exe",@"shell:AppsFolder\"+id);
    }
    if(app==2)ResumeYandex(request);
    Reply(24,(request<<2)|app);
-  }catch{Note("Не удалось запустить плеер. Откройте его вручную.");}
+  }catch{Note(Tr("Не удалось запустить плеер. Откройте его вручную.","Could not start the player. Open it manually."));}
  }
  void OpenKde(){
   foreach(string folder in new[]{Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs")}){
    string exe=Path.Combine(folder,@"KDE Connect\bin\kdeconnect-app.exe");
    if(File.Exists(exe)){try{Process.Start(exe);return;}catch{}}
   }
-  Note("Нужен KDE Connect x64 на ПК и телефоне. В одной сети Wi-Fi примите запрос сопряжения и разрешите передачу заряда.");
+  Note(Tr("Нужен KDE Connect x64 на ПК и телефоне. В одной сети Wi-Fi примите запрос сопряжения и разрешите передачу заряда.","Install KDE Connect x64 on your PC and KDE Connect on your phone. Pair on the same Wi-Fi network and allow battery sharing."));
  }
  void SettingsForm(){
   if(form!=null&&!form.IsDisposed){form.Activate();return;}
-  var f=form=new Form{Text="Luma Island   ·   Параметры",Font=MenuFont,Size=new Size(720,650),
+  var f=form=new Form{Text=Tr("Luma Island   ·   Параметры","Luma Island   ·   Settings"),Font=MenuFont,Size=new Size(720,650),
    BackColor=CanvasInk,ForeColor=MainInk,Icon=tray.Icon,Padding=new Padding(18,10,18,12),
    MinimumSize=new Size(555,430),StartPosition=FormStartPosition.CenterScreen,AutoScaleMode=AutoScaleMode.Dpi};
   f.HandleCreated+=delegate{DarkFrame(f.Handle);};
@@ -271,22 +297,22 @@ sealed partial class IslandAssist {
   g.EditingControlShowing+=delegate(object sender,DataGridViewEditingControlShowingEventArgs ev){
    ev.CellStyle.BackColor=CanvasInk;ev.CellStyle.ForeColor=MainInk;ev.Control.BackColor=CanvasInk;ev.Control.ForeColor=MainInk;
   };
-  g.Columns.Add("name","Параметр");g.Columns[0].ReadOnly=true;g.Columns[0].FillWeight=170;
-  g.Columns.Add("val","Значение");
+  g.Columns.Add("name",Tr("Параметр","Setting"));g.Columns[0].ReadOnly=true;g.Columns[0].FillWeight=170;
+  g.Columns.Add("val",Tr("Значение","Value"));
   string sub=Base+@"\Settings";
   using(var key=Registry.CurrentUser.OpenSubKey(sub)){
-   foreach(var name in key.GetValueNames().Where(n=>!n.StartsWith("Modules.Transfer",StringComparison.OrdinalIgnoreCase) && n!="Modules.QuickLookup" && !n.StartsWith("Shortcuts.Lookup",StringComparison.OrdinalIgnoreCase)).OrderBy(x=>x)){var value=key.GetValue(name);var r=g.Rows[g.Rows.Add(Names.ContainsKey(name)?Names[name]:name,value.ToString())];r.Tag=value;r.Cells[0].ToolTipText=name;}
+   foreach(var name in key.GetValueNames().Where(n=>!n.StartsWith("Modules.Transfer",StringComparison.OrdinalIgnoreCase) && n!="Modules.WeatherCity" && n!="Modules.Language" && n!="Modules.ClockFormat" && n!="Modules.QuickLookup" && !n.StartsWith("Shortcuts.Lookup",StringComparison.OrdinalIgnoreCase)).OrderBy(x=>x)){var value=key.GetValue(name);var r=g.Rows[g.Rows.Add(Ru&&Names.ContainsKey(name)?Names[name]:System.Text.RegularExpressions.Regex.Replace(name.Replace("."," · "),"(?<=[a-z])(?=[A-Z])"," "),value.ToString())];r.Tag=value;r.Cells[0].ToolTipText=name;}
   }
   var searchBox=new Panel{Dock=DockStyle.Top,Height=48,Padding=new Padding(12,10,12,8),BackColor=PanelInk};
-  var search=new TextBox{Dock=DockStyle.Fill,BackColor=PanelInk,ForeColor=MainInk,BorderStyle=BorderStyle.None,AccessibleName="Поиск по параметрам"};
+  var search=new TextBox{Dock=DockStyle.Fill,BackColor=PanelInk,ForeColor=MainInk,BorderStyle=BorderStyle.None,AccessibleName=Tr("Поиск по параметрам","Search settings")};
   searchBox.Controls.Add(search);
-  searchBox.Controls.Add(new Label{Text="Поиск",ForeColor=AccentInk,Dock=DockStyle.Left,Width=67});
+  searchBox.Controls.Add(new Label{Text=Tr("Поиск","Search"),ForeColor=AccentInk,Dock=DockStyle.Left,Width=67});
   searchBox.Click+=delegate{search.Focus();};
   search.TextChanged+=delegate{g.CurrentCell=null;foreach(DataGridViewRow row in g.Rows)row.Visible=(row.Cells[0].Value.ToString()+row.Cells[0].ToolTipText).IndexOf(search.Text,StringComparison.OrdinalIgnoreCase)>=0;};
-  var guide=new Label{Dock=DockStyle.Top,Height=56,ForeColor=MutedInk,Text="1 — включить, 0 — выключить\r\nОставьте город пустым для определения по IP."};
+  var guide=new Label{Dock=DockStyle.Top,Height=56,ForeColor=MutedInk,Text=Tr("1 — включить, 0 — выключить\r\nГород выбирается на странице «Настройки».","1 enables a feature, 0 disables it.\r\nChoose a city or use IP in Settings → City.")};
   var bar=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=54,FlowDirection=FlowDirection.RightToLeft,Padding=new Padding(0,10,0,0)};
-  var save=new Button{Text="Сохранить",BackColor=AccentInk,ForeColor=CanvasInk};
-  var widgets=new Button{Text="Виджеты и главная",BackColor=EdgeInk,ForeColor=MainInk};
+  var save=new Button{Text=Tr("Сохранить","Save"),BackColor=AccentInk,ForeColor=CanvasInk};
+  var widgets=new Button{Text=Tr("Виджеты и главная","Widgets and home"),BackColor=EdgeInk,ForeColor=MainInk};
   foreach(var b in new[]{save,widgets}){
    b.AutoSize=true;b.Padding=new Padding(12,4,12,4);b.FlatStyle=FlatStyle.Flat;b.FlatAppearance.BorderSize=0;b.Cursor=Cursors.Hand;
   }
@@ -299,7 +325,7 @@ sealed partial class IslandAssist {
     if(row.Tag.ToString()==v)continue;
     if(v.Length>1024||(row.Tag is int&&!int.TryParse(v,out n))){
      search.Clear();g.CurrentCell=row.Cells[1];guide.ForeColor=Color.FromArgb(255,171,138);
-     guide.Text="Проверьте параметр «"+row.Cells[0].Value+"».\r\n"+(row.Tag is int?"Введите целое число.":"Максимум 1024 символа.");return;
+     guide.Text=Tr("Проверьте параметр «","Check setting “")+row.Cells[0].Value+"».\r\n"+(row.Tag is int?Tr("Введите целое число.","Enter an integer."):Tr("Максимум 1024 символа.","1024 characters maximum."));return;
     }
     changes[name]=row.Tag is int?(object)int.Parse(v):v;
    }

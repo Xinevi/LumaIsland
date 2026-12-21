@@ -14,13 +14,13 @@ sealed partial class IslandAssist {
  const string Api="https://api.github.com/repos/Xinevi/LumaIsland";
  const string Asset="LumaIsland-Setup.exe";
  const string Downloads="https://github.com/Xinevi/LumaIsland/releases/download/";
- const string Current="1.0.5";
+ const string Current="1.0.6";
  public class Project {public long id{get;set;} public string full_name{get;set;}}
  public class Release {public long id{get;set;} public string tag_name{get;set;} public bool draft{get;set;} public bool prerelease{get;set;} public FileAsset[] assets{get;set;}}
  public class FileAsset {public string name{get;set;} public string digest{get;set;} public string browser_download_url{get;set;} public long size{get;set;}}
  volatile bool closing;
  int fetching;
- volatile string updateStatus="Проверка обновлений…";
+ volatile string updateStatus=Tr("Проверка обновлений…","Checking for updates…");
  static byte[] Download(string url,int limit){
   for(int n=0;n<5;n++){
    var uri=new Uri(url);
@@ -61,9 +61,9 @@ sealed partial class IslandAssist {
   var rel=Metadata<Release>("/releases/latest");
   Version next;
   // Ignore responses cached before the public version reset.
-  if(rel.id<=489908248)return "Ожидание новой линейки релизов · повторить";
+  if(rel.id<=489908248)return Tr("Ожидание новой линейки релизов · повторить","Waiting for new releases · retry");
   if(rel.draft||rel.prerelease||!Version.TryParse(rel.tag_name.Substring(1),out next)||rel.tag_name!="v"+next.ToString(3))throw new InvalidDataException();
-  if(next<=Version.Parse(Current))return "Установлена актуальная версия · "+Current;
+  if(next<=Version.Parse(Current))return Tr("Установлена актуальная версия · ","Up to date · ")+Current;
   var bytes=Fetch(rel,Asset,67108864);
   if(!Signed(bytes,Fetch(rel,Asset+".sig",4096)))throw new InvalidDataException();
   string cache=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"LumaIsland","Updates");
@@ -74,16 +74,16 @@ sealed partial class IslandAssist {
    if(!File.ReadAllBytes(path).SequenceEqual(bytes))throw new InvalidDataException();
    if(!closing&&IsWindow(host))Process.Start(new ProcessStartInfo(path,"/update "+next.ToString(3)){UseShellExecute=false});
   }
-  return "Установка "+next;
+  return Tr("Установка ","Installing ")+next;
  }
  void UpdateCheck(){
   if(Interlocked.Exchange(ref fetching,1)!=0)return;
-  updateStatus="Проверка обновлений…";
+  updateStatus=Tr("Проверка обновлений…","Checking for updates…");
   ThreadPool.QueueUserWorkItem(delegate{
    bool error=false;
    try{updateStatus=RunUpdate();}
-   catch(WebException){updateStatus="GitHub недоступен · повторить проверку";error=true;}
-   catch{updateStatus="Сбой проверки релиза · повторить";error=true;}
+   catch(WebException){updateStatus=Tr("GitHub недоступен · повторить проверку","GitHub unavailable · retry check");error=true;}
+   catch{updateStatus=Tr("Сбой проверки релиза · повторить","Release check failed · retry");error=true;}
    finally{Interlocked.Exchange(ref fetching,0);}
    if(!closing)PostMessage(Handle,Msg,(IntPtr)27,error?(IntPtr)1:IntPtr.Zero);
   });

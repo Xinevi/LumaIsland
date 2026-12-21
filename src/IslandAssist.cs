@@ -8,12 +8,13 @@ using System.Windows.Automation;
 using System.Linq;
 using System.Drawing;
 using System.IO;
+using Accessibility;
 using Microsoft.Win32;
 using A=System.Windows.Automation.AutomationElement;
 using CT=System.Windows.Automation.ControlType;
 using Timer=System.Windows.Forms.Timer;
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
-[assembly:System.Reflection.AssemblyVersion("1.0.5.0")]
+[assembly:System.Reflection.AssemblyVersion("1.0.6.0")]
 sealed partial class IslandAssist:NativeWindow {
  const int Msg=0x8492;
  IntPtr host;
@@ -284,7 +285,7 @@ sealed partial class IslandAssist:NativeWindow {
   if(h==slowH&&DateTime.UtcNow<retry)return;
   if(CursorInPill())return;
   busy=true;jobWindow=fg;jobTarget=h;jobKey=key;jobState=0;jobBody=null;
-  bool tracking=smartLayout;
+  bool tracking=true;
   nextScan=DateTime.UtcNow.AddMilliseconds(scanMs);
   ThreadPool.QueueUserWorkItem(delegate{
    int result=Math.Max(0,measured);var cost=Stopwatch.StartNew();
@@ -338,18 +339,202 @@ sealed partial class IslandAssist:NativeWindow {
  }
 
  void Place(int n){if(measured!=n){Reply(2,n);measured=n;returnAfter=DateTime.UtcNow.AddMilliseconds(950);}}
+ // Read only the accessibility subtree labelled Player, never the recommendations.
+ sealed class PlayerReading {
+  public string title;
+  public bool? playing;
+  public IAccessible previous,toggle,next,repeatButton,volume;
+  public int repeat=-1;
+  public int budget=1800;
+  public bool Walk(IAccessible a,int depth,bool inside){
+   if(a==null||depth>32||--budget<0)return false;
+   try{
+    int role=Convert.ToInt32(a.get_accRole(0));
+    if(!inside&&(role==16||role==20)){
+     string label=a.get_accName(0);
+     if(label=="Плеер"||label=="Player")inside=true;
+    }
+    if(role==43){
+     if(inside&&(Convert.ToInt32(a.get_accState(0))&0x8001)==0){
+      switch(a.get_accName(0)){
+       case "Воспроизведение":case "Воспроизвести":case "Play":playing=false;toggle=a;break;
+       case "Пауза":case "Pause":playing=true;toggle=a;break;
+       case "Повтор":case "Repeat":repeat=0;repeatButton=a;break;
+       case "Повтор списка воспроизведения":case "Repeat playlist":case "Repeat queue":repeat=1;repeatButton=a;break;
+       case "Повтор трека":case "Repeat track":case "Repeat song":repeat=2;repeatButton=a;break;
+       case "Предыдущая песня":case "Previous track":previous=a;break;
+       case "Следующая песня":case "Next track":next=a;break;
+      }
+     }
+     return false;
+    }
+    if(inside&&role==51){
+     var label=a.get_accName(0);
+     if(label=="Управление громкостью"||label=="Volume control"||label=="Volume")volume=a;
+    }
+    if(inside&&role==41&&title==null){
+     var n=(a.get_accName(0)??"").Trim();
+     if(n.Length>0&&n.Length<240&&!n.EndsWith("%")&&!n.Contains("\n"))title=n;
+    }
+    int count=Math.Min(a.accChildCount,160),got;
+    if(count>0){
+     var children=new object[count];
+     if(AccessibleChildren(a,0,count,children,out got)>=0)
+      for(int i=0;i<got&&budget>0;i++){
+       var child=children[inside?i:got-1-i] as IAccessible;
+       if(Walk(child,depth+1,inside)&&!inside)return true;
+      }
+    }
+    return inside&&playing.HasValue;
+   }catch{return false;}
+  }
+ }
+ static PlayerReading ReadPlayer(){
+  foreach(var h in YandexWindows()){
+   foreach(var w in new[]{FindWindowEx(h,IntPtr.Zero,"Chrome_RenderWidgetHostHWND",null),h}){
+    if(w==IntPtr.Zero)continue;
+    var iid=typeof(IAccessible).GUID;IAccessible root;
+    if(AccessibleObjectFromWindow(w,0xfffffffc,ref iid,out root)!=0)continue;
+    var result=new PlayerReading();
+    result.Walk(root,0,false);
+    if(result.playing.HasValue||result.repeatButton!=null||result.volume!=null)return result;
+   }
+  }
+  return null;
+ }
+ [StructLayout(LayoutKind.Sequential)]
+ struct PlayerCopy {public IntPtr id;public int size;public IntPtr payload;}
+ [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW")]
+ static extern IntPtr DeliverPlayer(IntPtr hwnd,int msg,IntPtr sender,ref PlayerCopy data,uint flags,uint timeout,out IntPtr result);
+ // Operate only the in-app slider. Never change an endpoint or mixer session.
+ static RangeValuePattern SpotifyVolume(){
+  var hwnd=Find("Spotify");
+  if(hwnd==IntPtr.Zero)return null;
+  var root=A.FromHandle(hwnd);
+  var sliders=root.FindAll(TreeScope.Descendants,new PropertyCondition(A.ControlTypeProperty,CT.Slider));
+  foreach(A slider in sliders){
+   var name=slider.Current.Name;
+   if(name!="Изменение громкости"&&name!="Громкость"&&name!="Volume"&&name!="Change volume"&&name!="Volume control")continue;
+   object value;
+   if(!slider.TryGetCurrentPattern(RangeValuePattern.Pattern,out value))continue;
+   var range=(RangeValuePattern)value;
+   var info=range.Current;
+   if(info.Minimum==0&&info.Maximum>0&&!info.IsReadOnly)return range;
+  }
+  return null;
+ }
+ static double ReadVolume(IAccessible slider){
+  double x;
+  if(!Double.TryParse(slider.get_accValue(0),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out x)||!(x>=0&&x<=1))throw new InvalidDataException();
+  return x;
+ }
+ static int AppVolume(int app,int delta){
+  Func<double> read;
+  Action<double> write;
+  if(app==1){
+   var slider=SpotifyVolume();if(slider==null)return -1;
+   double max=slider.Current.Maximum;
+   read=()=>slider.Current.Value/max;
+   write=x=>slider.SetValue(x*max);
+  }else if(app==2){
+   var player=ReadPlayer();if(player==null||player.volume==null)return -1;
+   var slider=player.volume;
+   read=()=>ReadVolume(slider);
+   write=x=>slider.set_accValue(0,x.ToString("0.0",System.Globalization.CultureInfo.InvariantCulture));
+  }else return -1;
+  double current=read();
+  if(delta!=0){
+   double start=delta>0?Math.Floor(current*10+.0001):Math.Ceiling(current*10-.0001);
+   double target=Math.Max(0,Math.Min(10,start+delta))/10.0;
+   write(target);
+   for(int i=0;i<5;i++){
+    Thread.Sleep(i==0?65:180);
+    current=read();
+    if(Math.Abs(current-target)<.005)break;
+   }
+  }
+  return (int)Math.Round(current*10,MidpointRounding.AwayFromZero);
+ }
+ readonly int[] volumeBusy=new int[3],volumeSteps=new int[3];
+ void UpdateAppVolume(int app,int delta){
+  if(app<1||app>2||Math.Abs(delta)>1)return;
+  Interlocked.Add(ref volumeSteps[app],delta);
+  if(Interlocked.Exchange(ref volumeBusy[app],1)!=0)return;
+  ThreadPool.QueueUserWorkItem(delegate{
+   do{
+    int level=-1;
+    try{level=AppVolume(app,Interlocked.Exchange(ref volumeSteps[app],0));}catch{}
+    if(!closing)Reply(39,app|((level+1)<<16));
+    Interlocked.Exchange(ref volumeBusy[app],0);
+   }while(!closing&&Volatile.Read(ref volumeSteps[app])!=0&&Interlocked.Exchange(ref volumeBusy[app],1)==0);
+  });
+ }
+ int checkingRepeat,changingRepeat;
+ void YandexRepeat(bool change){
+  if(change){
+   if(Interlocked.Exchange(ref changingRepeat,1)!=0)return;
+  }else if(Volatile.Read(ref changingRepeat)!=0||Interlocked.Exchange(ref checkingRepeat,1)!=0)return;
+  ThreadPool.QueueUserWorkItem(delegate{
+   int mode=-1;
+   try{
+    var player=ReadPlayer();
+    if(player==null||player.repeatButton==null||closing)return;
+    mode=player.repeat;
+    if(change){
+     player.repeatButton.accDoDefaultAction(0);
+     for(int i=0;i<3&&!closing;i++){
+      Thread.Sleep(i==0?260:500);
+      var updated=ReadPlayer();
+      if(updated!=null&&updated.repeat>=0&&updated.repeat!=mode){mode=updated.repeat;break;}
+     }
+    }
+   }catch{mode=-1;}
+   finally{
+    if(!closing&&(change||Volatile.Read(ref changingRepeat)==0))Reply(38,mode+1);
+    if(change)Interlocked.Exchange(ref changingRepeat,0);else Interlocked.Exchange(ref checkingRepeat,0);
+   }
+  });
+ }
+ int probing,controlling;
+ void PlayerProbe(int command){
+  if(command<0){if(Interlocked.Exchange(ref probing,1)!=0)return;}
+  else if(Interlocked.Exchange(ref controlling,1)!=0)return;
+  ThreadPool.QueueUserWorkItem(delegate{
+   try{
+    var reading=ReadPlayer();
+    if(closing)return;
+    if(command>=0){
+     if(reading==null)return;
+     var button=command==0?reading.previous:command==1?reading.toggle:reading.next;
+     if(button!=null)button.accDoDefaultAction(0);
+     Thread.Sleep(450);
+     reading=ReadPlayer();
+    }
+    string value=reading==null||!reading.playing.HasValue||string.IsNullOrWhiteSpace(reading.title)?"--":(reading.playing.Value?"1":"0")+reading.title;
+    var packet=new PlayerCopy{id=(IntPtr)106,size=value.Length*2,payload=Marshal.StringToHGlobalUni(value)};
+    try{
+     IntPtr result;
+     if(!closing)DeliverPlayer(host,0x4A,Handle,ref packet,2,500,out result);
+    }finally{Marshal.FreeHGlobal(packet.payload);}
+   }catch{}finally{if(command<0)Interlocked.Exchange(ref probing,0);else Interlocked.Exchange(ref controlling,0);}
+  });
+ }
  protected override void WndProc(ref Message m){
   if(m.Msg==0x004A){ReceiveMenu(ref m);return;}
   if(m.Msg!=Msg){base.WndProc(ref m);return;}
   int v=unchecked((int)m.LParam.ToInt64());
   try{switch(m.WParam.ToInt32()){
+    case 39:if(v>=9&&v<=21){int app=(v+1)/10;UpdateAppVolume(app,v-10*app);}break;
+    case 38:YandexRepeat(v==1);break;
+    case 36:PlayerProbe(-1);break;
+    case 37:if(v>=0&&v<=2)PlayerProbe(v);break;
     case 1:ReadTemps();break;
     case 2:RememberPosition(lastApp,v);break;
     case 25:ShowSection(v);break;
     case 26:
-     if(v<0){Note("Нет свободной клавиши. Распознавание доступно в меню «Инструменты».");break;}
+     if(v<0){Note(Tr("Нет свободной клавиши. Распознавание доступно в меню «Инструменты».","No free shortcut. Song recognition is in Tools."));break;}
      var combo=((v&2048)!=0?"Win + ":"")+((v&512)!=0?"Ctrl + ":"")+((v&256)!=0?"Alt + ":"")+((v&1024)!=0?"Shift + ":"")+(char)(v&255);
-     Note("Сочетание занято. Для распознавания музыки "+((v&65536)!=0?"на этот сеанс ":"")+"выбрано "+combo+".");
+     Note(Tr("Сочетание занято. Для распознавания музыки ","Shortcut in use. Song recognition ")+((v&65536)!=0?Tr("на этот сеанс ","for this session "):"")+Tr("выбрано ","now uses ")+combo+".");
      break;
     case 8:Bluetooth(new Point((short)v,(short)(v>>16)));break;
     case 9:Wave();break;
@@ -364,23 +549,18 @@ sealed partial class IslandAssist:NativeWindow {
      compactW=Math.Max(1,(int)(ushort)v);compactH=Math.Max(1,v>>16);
      generation++;delay.Stop();delay.Start();break;
     case 31:ReportPanel();break;
-    case 32:
-     smartLayout=v!=0;warned=false;State(0);settledBody=null;
-     lock(layoutCache){layoutCache.Clear();nextLayoutQuery=DateTime.MinValue;}
-     if(smartLayout)Note("Gemini получает только схему прямоугольников через Cloudflare. Снимки и текст не передаются.");
-     else Note("Работает локальное размещение без сети.");
-     generation++;delay.Stop();delay.Start();break;
+    case 32:ConfigureGemini();break;
     case 33:UpdateCheck();break;
-    case 34:if(smartLayout){State(4);if(!warned){warned=true;Note("Gemini недоступен. Положение выбирается локально.");}}break;
+    case 34:if(smartLayout){State(4);if(!warned){warned=true;Note(Tr("Gemini недоступен. Положение выбирается локально.","Gemini unavailable. Using local placement."));}}break;
     case 35:if(smartLayout&&generation==v){delay.Stop();delay.Start();}break;
-    case 27:ReportPanel();if(v!=0)Note(updateStatus+". Работает установленная версия.");break;
+    case 27:ReportPanel();if(v!=0)Note(updateStatus+Tr(". Работает установленная версия.",". The installed version is running."));break;
     case 20:SettingsForm();break;
     case 21:OpenKde();break;
     case 22:case 23:Launch(m.WParam.ToInt32()==22?2:1,v);break;
 
     case 29:if(v==0||playerRequest==v){PlayerTrace("session or cancellation");playerRequest=0;}break;
-    case 30:Reply(30,(Find("Spotify")!=IntPtr.Zero?2:0)|(YandexWindows().Count!=0?4:0));break;
-    case 24:Note("Плеер не открыл медиасеанс. Включите трек в самом приложении.");break;
+    case 30:QueryPlayers();break;
+    case 24:Note(Tr("Плеер не открыл медиасеанс. Включите трек в самом приложении.","No media session. Start a track in the player."));break;
   }}catch{}
  }
  IslandAssist(IntPtr h){
@@ -389,13 +569,13 @@ sealed partial class IslandAssist:NativeWindow {
   delay.Interval=280;delay.Tick+=delegate{Check();};InitTray();
   alive.Interval=650;alive.Tick+=delegate{uint pid;GetWindowThreadProcessId(host,out pid);if(pid!=hostPid||!IsWindow(host))Application.ExitThread();};alive.Start();
   alive.Tick+=delegate{
-   if(smartLayout&&ready&&!closing&&DateTime.UtcNow>=nextScan){
+   if(ready&&!closing&&DateTime.UtcNow>=nextScan){
     nextScan=DateTime.UtcNow.AddMilliseconds(scanMs);Check();
    }
   };
   onEvent=Watch;
   foreach(uint ev in new uint[]{3,11,0x8005,0x800B,0x12,0x8002,0x8003,0x8004,0x0115})hooks.Add(SetWinEventHook(ev,ev,IntPtr.Zero,onEvent,0,0,2));
-  Reply(0,Handle.ToInt32());
+  ReportKey();Reply(0,Handle.ToInt32());
  }
  static IntPtr Find(string name){
   foreach(var p in Process.GetProcessesByName(name))using(p){if(p.MainWindowHandle!=IntPtr.Zero)return p.MainWindowHandle;}return IntPtr.Zero;
@@ -428,9 +608,9 @@ sealed partial class IslandAssist:NativeWindow {
   var list=new List<KeyValuePair<string,Action>>();
   foreach(var q in Devices()){
     var name=q.Key;bool connected=q.Value;
-    Add(list,(connected?"Отключить · ":"Подключить · ")+name,delegate{Process.Start("ms-settings:bluetooth");ThreadPool.QueueUserWorkItem(delegate{try{ToggleDevice(name,connected);}catch{}});});
+    Add(list,(connected?Tr("Отключить · ","Disconnect · "):Tr("Подключить · ","Connect · "))+name,delegate{Process.Start("ms-settings:bluetooth");ThreadPool.QueueUserWorkItem(delegate{try{ToggleDevice(name,connected);}catch{}});});
   }
-  Add(list,"Все устройства Bluetooth ↗",delegate{Process.Start("ms-settings:bluetooth");});Menu(list,p);
+  Add(list,Tr("Все устройства Bluetooth ↗","All Bluetooth devices ↗"),delegate{Process.Start("ms-settings:bluetooth");});Menu(list,p);
  }
  static void ToggleDevice(string name,bool disconnect){
   for(int i=0;i<8;i++){
@@ -482,15 +662,15 @@ sealed partial class IslandAssist:NativeWindow {
     foreach(var input in new[]{"Браузер","Browser","Chrome","Microsoft Edge","Голосовой чат","Aux 1","Aux 2","Discord","Telegram","WhatsApp"}){
       var c=FindMute(buttons,input);if(c==null)continue;
       string before=c.Cached.Name;
-      var label=(before=="Заглушить"||before=="Mute"?"Выключить":"Включить")+" · "+input;
+      var label=(before=="Заглушить"||before=="Mute"?Tr("Выключить","Turn off"):Tr("Включить","Turn on"))+" · "+input;
       Add(list,label,delegate{
         var current=FindMute(WButtons(h),input);
         if(current!=null&&current.Cached.Name==before)Invoke(current);
       });
     }
    }catch{}
-   if(list.Count==0)Add(list,"Нет отдельных каналов в Aux Mix",null);
-   if(h!=IntPtr.Zero)Add(list,"Открыть Wave Link ↗",delegate{Front(h);});else Add(list,"Запустите Wave Link и настройте Aux Mix",null);
+   if(list.Count==0)Add(list,Tr("Нет отдельных каналов в Aux Mix","No separate channels in Aux Mix"),null);
+   if(h!=IntPtr.Zero)Add(list,Tr("Открыть Wave Link ↗","Open Wave Link ↗"),delegate{Front(h);});else Add(list,Tr("Запустите Wave Link и настройте Aux Mix","Open Wave Link and configure Aux Mix"),null);
    Menu(list);
  }
  [STAThread]static void Main(string[] args){
