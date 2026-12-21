@@ -163,6 +163,49 @@ sealed partial class IslandAssist:NativeWindow {
   }
   return false;
  }
+ // Sample just outside the compact island. Require a persistent horizontal
+ // edge on both sides so the overlay, glyphs and a blinking caret are not bars.
+ static List<Rectangle> PanelEdges(Bitmap band,Rectangle bounds,Rectangle home,int gap){
+  var edges=new List<Rectangle>();
+  int left=home.Left-bounds.Left,right=home.Right-bounds.Left;
+  int margin=Math.Min(left,bounds.Width-right);
+  if(margin<48||band.Width!=bounds.Width||band.Height!=bounds.Height)return edges;
+  int start=-1,last=-1;
+  for(int y=2;y<band.Height-1;y++){
+   int up=0,down=0;
+   for(int side=0;side<2;side++){
+    int brighter=0,darker=0;
+    for(int i=0;i<7;i++){
+     int dx=24+(margin-25)*i/6,x=side==0?left-1-dx:right+dx;
+     Color a=band.GetPixel(x,y-2),b=band.GetPixel(x,y+1);
+     int delta=(b.R-a.R)+2*(b.G-a.G)+(b.B-a.B);
+     if(delta>=36)brighter++;else if(delta<=-36)darker++;
+    }
+    if(brighter>=5)up++;if(darker>=5)down++;
+   }
+   if(up==2||down==2){
+    if(start<0)start=y;
+    last=y;
+   }else if(start>=0){
+    int middle=bounds.Top+(start+last+1)/2;
+    edges.Add(Rectangle.FromLTRB(bounds.Left,middle-gap,bounds.Right,middle+gap));
+    start=-1;
+   }
+  }
+  return edges;
+ }
+ static void ProtectPanelEdges(Rectangle area,Rectangle window,Rectangle home,Obstacles zones,double scale){
+  int edge=(int)Math.Round(96*scale);
+  var region=Rectangle.Intersect(Rectangle.Intersect(window,area),
+    new Rectangle(home.Left-edge,area.Top,home.Width+2*edge,Math.Min(400,(int)(218*scale))));
+  if(region.Width<home.Width+96||region.Height<48||region.Width>1600)return;
+  try{
+   using(var band=new Bitmap(region.Width,region.Height)){
+    using(var g=Graphics.FromImage(band))g.CopyFromScreen(region.Location,Point.Empty,region.Size);
+    foreach(var r in PanelEdges(band,region,home,(int)Math.Ceiling(8*scale)))zones.Reserve(r);
+   }
+  }catch(System.ComponentModel.Win32Exception){}catch(ArgumentException){}catch(ExternalException){}
+ }
  static Obstacles ReadBounds(IntPtr h,bool discord){
   bool desktop=DesktopClass(WindowClass(h));
   if(desktop){
@@ -178,12 +221,14 @@ sealed partial class IslandAssist:NativeWindow {
   using(req.Activate()){
    Condition filter=new OrCondition(Is(CT.Edit),Is(CT.Button),Is(CT.ComboBox),Is(CT.SplitButton),
      Is(CT.CheckBox),Is(CT.RadioButton),Is(CT.TabItem),Is(CT.MenuItem),Is(CT.Hyperlink),Is(CT.Slider),
-     Is(CT.ProgressBar),Is(CT.Spinner),Is(CT.StatusBar),Is(CT.Text),Is(CT.Image),Is(CT.ListItem),Is(CT.TreeItem),Is(CT.HeaderItem),Is(CT.DataItem));
+     Is(CT.ProgressBar),Is(CT.Spinner),Is(CT.StatusBar),Is(CT.Text),Is(CT.Image),Is(CT.ListItem),Is(CT.TreeItem),Is(CT.HeaderItem),Is(CT.DataItem),Is(CT.Tab),Is(CT.ToolBar),Is(CT.Header));
    if(discord)filter=new OrCondition(filter,Is(CT.Group),Is(CT.Image),Is(CT.Pane),Is(CT.Custom));
    if(desktop)filter=Is(CT.ListItem);
    foreach(A c in All(root,filter)){
     var b=c.Cached.BoundingRectangle;if(b.IsEmpty||c.Cached.IsOffscreen||b.Width<3||b.Height<3)continue;
     if(b.Width>65535||b.Height>65535)continue;
+    // Some providers expose the entire document as a tab container.
+    if((c.Cached.ControlType==CT.Tab||c.Cached.ControlType==CT.ToolBar||c.Cached.ControlType==CT.Header)&&b.Height>160)continue;
     var box=Rectangle.FromLTRB((int)Math.Floor(b.Left)-6,(int)Math.Floor(b.Top)-6,(int)Math.Ceiling(b.Right)+6,(int)Math.Ceiling(b.Bottom)+6);
     if(discord){
      var type=c.Cached.ControlType;
@@ -350,7 +395,9 @@ sealed partial class IslandAssist:NativeWindow {
   var original=Slot(area,Origin(),2);
   bool desktop=DesktopClass(WindowClass(h));
   bool editor=name.Equals("Codex",StringComparison.OrdinalIgnoreCase)||name.Equals("ChatGPT",StringComparison.OrdinalIgnoreCase);
-  var blockers=desktop?new Obstacles():WindowZones(win,area,Math.Max(1,GetDpiForWindow(h)/96.0),(GetWindowLong(h,-16)&0xC00000)!=0,editor);
+  double scale=Math.Max(1,GetDpiForWindow(h)/96.0);
+  bool browser=WindowClass(h).StartsWith("Chrome_",StringComparison.Ordinal)||WindowClass(h)=="MozillaWindowClass";
+  var blockers=desktop?new Obstacles():WindowZones(win,area,scale,(GetWindowLong(h,-16)&0xC00000)!=0,editor);
   // Never jump to a guessed corner while waiting for the accessibility tree.
   if(busy){pending=1;return;}
   int epoch=++generation;
@@ -376,6 +423,7 @@ sealed partial class IslandAssist:NativeWindow {
      var items=desktop?DesktopBounds(h):ReadBounds(h,name.StartsWith("Discord",StringComparison.OrdinalIgnoreCase));
      if(desktop)preferred=0;
      RevealCenter(blockers,area,original,items);
+     if(browser&&!desktop&&win.IntersectsWith(original))ProtectPanelEdges(area,win,original,blockers,scale);
      blockers.video.AddRange(items.video);
      blockers.AddRange(items);blockers.controls.AddRange(items.controls);
     }
@@ -396,7 +444,7 @@ sealed partial class IslandAssist:NativeWindow {
       if(preferred>0&&SafeChoice(preferred,area,original,blockers)&&distance(Slot(area,original,preferred))<=distance(exact)+16)
        result=preferred;
       if(epoch==generation&&fg==GetForegroundWindow())
-       result=Suggest(area,original,blockers,result);
+       result=Suggest(area,original,blockers,result,!desktop&&h==fg?h:IntPtr.Zero,epoch);
      }else result=LeastOverlap(area,original,blockers);
     }
    }catch{scanMs=5000;if(desktop&&SafeChoice(2,area,original,blockers))result=2;}

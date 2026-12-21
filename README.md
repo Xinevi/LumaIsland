@@ -70,13 +70,15 @@
 
 Приложение хранит ключ в профиле Windows через DPAPI. Для удаления откройте ту же строку и нажмите «Удалить ключ». Ключ сохраняется вместе с настройками при обновлении и удалении приложения, поэтому при необходимости удалите его заранее.
 
-Приложение передаёт в Google до 32 прямоугольников препятствий, размеры островка и желаемую точку в нормализованных координатах. Gemini Helium предлагает произвольную пару координат. Локальная проверка отклоняет выход за экран, пересечения и слишком дальние перемещения. Снимки, названия окон и их текст в запрос не входят. [Условия Gemini API](https://ai.google.dev/gemini-api/terms) допускают использование данных бесплатного тарифа для улучшения сервисов. Общий сервис Cloudflare отключён.
+Приложение передаёт в Google до 32 прямоугольников препятствий, размеры островка и желаемую точку в нормализованных координатах. Gemini Helium предлагает произвольную пару координат. Локальная проверка отклоняет выход за экран, пересечения и слишком дальние перемещения. По умолчанию передаются только координаты. Для браузеров и окон на базе Chromium островок дополнительно ищет границы панелей по полосе пикселей на ПК. Эта полоса не сохраняется и не загружается.
+
+В настройках Gemini есть отдельный флажок «Отправлять фрагмент экрана в Gemini». Он выключен по умолчанию. Для сохранённого ключа оставьте поле пустым и нажмите «Сохранить». С включённым флажком запрос может включать фрагмент экрана возле островка до 640 × 240 пикселей в пределах активного окна. В нём могут оказаться личные данные, включая текст и изображения. Не включайте режим при работе с чувствительной информацией. Удаление ключа сбрасывает флажок. [Условия Gemini API](https://ai.google.dev/gemini-api/terms) допускают использование данных бесплатного тарифа для улучшения сервисов. Общий сервис Cloudflare отключён.
 
 Запросы размещения выполняются с интервалом не менее 65 секунд при наличии выбора. При ошибке действует пауза пять минут. Каждый ответ проверяется локально. Если сеть недоступна или квота исчерпана, островок продолжает работать локально.
 
 ## Personal Gemini key
 
-Open Settings → Controls → Local · connect Gemini. Create an API key for your project in [Google AI Studio](https://aistudio.google.com/apikey), paste it into the password field and select Verify and save. Gemini Helium and the placement instructions are preset. The app sends only rectangle coordinates directly to Google. Your project quota applies. Select Delete key to return to local placement.
+Open Settings → Controls → Local · connect Gemini. Create an API key for your project in [Google AI Studio](https://aistudio.google.com/apikey), paste it into the password field and select Verify and save. Gemini Helium and the placement instructions are preset. Only coordinates are sent to Google by default. Browser panel edges are checked locally. The optional “Send a screen crop to Gemini” setting allows a crop of up to 640 × 240 pixels from the active window. It may include private information. Leave the field empty to keep an existing key when saving the setting. Your project quota applies. Select Delete key to return to local placement.
 
 ## Сборка и тесты
 

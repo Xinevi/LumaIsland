@@ -120,3 +120,22 @@ if($valid -eq $near -or $valid -lt 0){throw 'AI cannot use a custom coordinate'}
 $b.Add([Drawing.Rectangle]::new(-611,-48,1,40))
 if($validate.Invoke($null,@($raw,$a,$o,$b,$near)) -ne -1){throw 'stale point accepted'}
 "Gemini free coordinates OK"
+# The overlay can miss a panel border when UI Automation exposes just the edit field.
+$panelOrigin=[Drawing.Rectangle]::new(560,12,320,44)
+$band=[Drawing.Rectangle]::new(464,0,512,218)
+$bmp=[Drawing.Bitmap]::new($band.Width,$band.Height)
+$g=[Drawing.Graphics]::FromImage($bmp)
+try{
+ $g.Clear([Drawing.Color]::Black)
+ $g.FillRectangle([Drawing.Brushes]::DimGray,96,132,320,44)
+ $edges=$t.GetMethod('PanelEdges',$flags)
+ if($edges.Invoke($null,@($bmp,$band,$panelOrigin,8)).Count){throw 'self-detection'}
+ $g.FillRectangle([Drawing.Brushes]::MidnightBlue,0,92,512,51)
+ $g.FillRectangle([Drawing.Brushes]::Black,0,100,512,35)
+ $rows=$edges.Invoke($null,@($bmp,$band,$panelOrigin,8))
+ $rows.Add([Drawing.Rectangle]::new(0,0,1440,86))
+ $p=$nearest.Invoke($null,@($screen,$panelOrigin,$rows))
+ $out=$slotMethod.Invoke($null,@($screen,$panelOrigin,$p))
+ if($out.Top -ne 151 -or $out.Left -ne $panelOrigin.Left){throw "panel overlap $out"}
+}finally{$g.Dispose();$bmp.Dispose()}
+"Panel edges and self-exclusion OK"
