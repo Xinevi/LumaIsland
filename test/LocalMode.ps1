@@ -10,6 +10,6 @@ $protected=$t.GetMethod('ProtectApi',$flags).Invoke($null,@($dummy))
 Add-Type -AssemblyName System.Security
 if([Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect($protected,$null,'CurrentUser')) -ne $dummy){throw 'DPAPI'}
 $ask=$t.GetMethod('AskLayout',$flags)
-$params=[object[]]::new(3);$params[0]='[]';$params[1]='';$params[2]=[string[]]@('1','2')
+$params=[object[]]::new(2);$params[0]='[]';$params[1]=''
 if($ask.Invoke($null,$params) -ne -1){throw 'unexpected network'}
 "PASS $Locale, DPAPI and missing key"

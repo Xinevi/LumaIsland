@@ -12466,10 +12466,16 @@ void SmartStage(StageLayout& s,float w,float h){
    Assist::send(13,MAKELONG(fullW,fullH));Assist::send(10,MAKELONG(x0,y0));
  }
 
- int pos=Assist::slot.load()-1;
+ const int destination=Assist::slot.load();
+ int pos=destination-1;
  if(w<1||h<1){Glide::initialized=Glide::active=false;Glide::frames=0;return;}
  RECT r=GetAnchorWorkRect();
- if(pos>=0&&pos<=11){
+ // A free point from the geometry solver, encoded relative to the work area.
+ // Preserve its horizontal center as the card expands.
+ if(destination&0x40000000){
+   s.origin.x=r.left+(destination&0x7fff)-int(std::ceil(w))/2-int(s.pillLeft);
+   s.origin.y=r.top+((destination>>15)&0x7fff)-int(s.pillTop);
+ }else if(pos>=0&&pos<=11){
  int x=pos%3==0?r.left+16:pos%3==1?(r.left+r.right-int(w))/2:r.right-int(w)-16;
  s.origin.x=x-int(s.pillLeft);
  int y=pos<3?r.top+12:pos<6?r.bottom-int(h)-12:r.top+(r.bottom-r.top-int(h))*(pos<9?1:2)/3;
@@ -36676,7 +36682,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             if(wParam==12)return PrepareTray(hwnd,int(lParam));
             if(wParam==14){DispatchTrayCommand(hwnd,lParam);return 0;}
             if(wParam==1&&Assist::gpu.exchange(int(lParam))==int(lParam))return 0;
-            if(wParam==2&&lParam>=0&&lParam<=12){Assist::slot=(int)lParam;g_forceFullPaint=true;SetPropW(hwnd,L"IslandSlot",(HANDLE)(lParam+1));}
+            if(wParam==2&&lParam>=0&&(lParam<=12||(lParam>=0x40000000&&lParam<INT_MAX))){Assist::slot=(int)lParam;g_forceFullPaint=true;SetPropW(hwnd,L"IslandSlot",(HANDLE)(lParam+1));}
             if(wParam==4)Assist::wave=(int)lParam;
             g_contentDirty=true;return 0;
         case WM_APP_LAYOUT_CHANGED:

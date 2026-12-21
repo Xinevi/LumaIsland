@@ -10,11 +10,11 @@ foreach($scale in 1.0,1.25,1.5){
   if($t.GetMethod('SafeChoice',$flags).Invoke($null,@($n,$area,$orig,$z))){throw "unguarded $n"}
  }
  $pick=$t.GetMethod('Choose',$flags).Invoke($null,@($area,$orig,$z))
- if($pick -lt 7){throw "no safe row $pick"}
+ if(!$t.GetMethod('SafeChoice',$flags).Invoke($null,@($pick,$area,$orig,$z))){throw "no safe row $pick"}
  $z.Add($area)
  $pick=$t.GetMethod('Choose',$flags).Invoke($null,@($area,$orig,$z))
  $rect=$t.GetMethod('Slot',$flags).Invoke($null,@($area,$orig,$pick))
- if($pick -lt 7 -or $z.chrome.Where({$_.IntersectsWith($rect)}).Count){throw "overlap $pick"}
+ if(!$area.Contains($rect) -or $z.chrome.Where({$_.IntersectsWith($rect)}).Count){throw "overlap $pick"}
  "ok width=$($area.Width) scale=$scale crowded=$pick rect=$rect"
  }
 }
@@ -27,7 +27,7 @@ $z.ProtectVideo($video)
 $z.Add([Drawing.Rectangle]::new(0,0,430,900))
 $n=$t.GetMethod('Choose',$flags).Invoke($null,@($a,$o,$z))
 $slot=$t.GetMethod('Slot',$flags).Invoke($null,@($a,$o,$n))
-if($slot.IntersectsWith($video) -or $n -notin 4,7,10){throw 'Discord tile overlap'}
+if($slot.IntersectsWith($video) -or !$a.Contains($slot)){throw 'Discord tile overlap'}
 foreach($cls in 'tileChild_test','wrapper_random videoWrapper_test','pictureInPictureVideo'){
  if(!$t.GetMethod('VideoClass',$flags).Invoke($null,@($cls))){throw "Unrecognized $cls"}
 }
@@ -73,3 +73,50 @@ $panel.Add($screen)
 foreach($i in 1,3,4,5,6,7,9,10,12){$panel.Add($t.GetMethod('Slot',$flags).Invoke($null,@($screen,$compact,$i)))}
 if($t.GetMethod('Choose',$flags).Invoke($null,@($screen,$compact,$panel)) -in 8,11){throw 'interior slot'}
 'Compact editor OK'
+# Check directional nudges including negative origins and odd widths.
+$nearest=$t.GetMethod("NearestFree",$flags)
+$slotMethod=$t.GetMethod("Slot",$flags)
+foreach($a in @([Drawing.Rectangle]::new(-1280,-55,1280,976),[Drawing.Rectangle]::new(0,0,1440,852),[Drawing.Rectangle]::new(1440,265,1920,1032))){
+ foreach($width in 151,320,475){
+  $o=[Drawing.Rectangle]::new($a.Left+[math]::Floor(($a.Width-$width)/2),$a.Top+12,$width,44)
+  $boxes=[System.Collections.Generic.List[System.Drawing.Rectangle]]::new()
+  foreach($dx in -17,-1,1,9,25){
+   $boxes.Clear()
+   $x=if($dx -lt 0){$o.Right+$dx}else{$o.Left+$dx-75}
+   $boxes.Add([Drawing.Rectangle]::new($x,$a.Top,75,100))
+   $v=$nearest.Invoke($null,@($a,$o,$boxes))
+   $q=$slotMethod.Invoke($null,@($a,$o,$v))
+   if($q.Left -ne $o.Left+$dx -or $q.Top -ne $o.Top -or !$t.GetMethod("SafeChoice",$flags).Invoke($null,@($v,$a,$o,$boxes))){throw "wrong nudge $o $q $dx"}
+  }
+  $boxes.Clear()
+  $boxes.Add([Drawing.Rectangle]::new($a.Left,$a.Top,$a.Width,19))
+  $v=$nearest.Invoke($null,@($a,$o,$boxes));$q=$slotMethod.Invoke($null,@($a,$o,$v))
+  if($q.Left -ne $o.Left -or $q.Top -ne $a.Top+19){throw "wrong vertical nudge"}
+  $boxes.Add($a)
+  if($nearest.Invoke($null,@($a,$o,$boxes)) -ne -1){throw "false free zone"}
+  $boxes.Clear()
+  if($top.Invoke($null,@($a,$o,$boxes)) -lt 0){throw "center unavailable"}
+ }
+}
+"Nearest free point and recovery OK"
+# Gemini returns a coordinate pair, with a local veto for overlap, distance and malformed data.
+$a=[Drawing.Rectangle]::new(-1000,-60,1000,1000)
+$o=[Drawing.Rectangle]::new(-600,-48,200,50)
+$b=[System.Collections.Generic.List[Drawing.Rectangle]]::new()
+$b.Add([Drawing.Rectangle]::new(-410,-60,150,200))
+$near=$nearest.Invoke($null,@($a,$o,$b))
+$parse=$t.GetMethod('ParsePoint',$flags)
+$validate=$t.GetMethod('ValidatePoint',$flags)
+foreach($bad in '0','[1200,1]','[-1,12]','[1.5,16]','[250,0,3]','[10,22] text'){
+ if($parse.Invoke($null,@($bad)) -ne -1){throw "bad JSON accepted"}
+}
+foreach($bad in '[400,12]','[10,950]','[900,10]'){
+ $raw=$parse.Invoke($null,@($bad))
+ if($validate.Invoke($null,@($raw,$a,$o,$b,$near)) -ne -1){throw "unsafe point accepted"}
+}
+$raw=$parse.Invoke($null,@('[389,12]'))
+$valid=$validate.Invoke($null,@($raw,$a,$o,$b,$near))
+if($valid -eq $near -or $valid -lt 0){throw 'AI cannot use a custom coordinate'}
+$b.Add([Drawing.Rectangle]::new(-611,-48,1,40))
+if($validate.Invoke($null,@($raw,$a,$o,$b,$near)) -ne -1){throw 'stale point accepted'}
+"Gemini free coordinates OK"
