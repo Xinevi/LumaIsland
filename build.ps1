@@ -29,7 +29,7 @@ $core='Microsoft.Web.WebView2.Core.dll'
 $wf='Microsoft.Web.WebView2.WinForms.dll'
 Copy-Item "$Sdk\lib\net462\$core","$Sdk\lib\net462\$wf","$Sdk\runtimes\win-x64\native\WebView2Loader.dll","$Sdk\NOTICE.txt","$Sdk\LICENSE.txt","LICENSE","assets/Unbounded.ttf","assets/Unbounded-OFL.txt" $stage
 $flags=@('/nologo','/win32icon:out\island.ico','/codepage:65001','/optimize+','/platform:x64','/target:winexe','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll')
-& "$n\csc.exe" @flags /out:"$stage\IslandAssist.exe" /r:"$n\WPF\UIAutomationClient.dll" /r:"$n\WPF\UIAutomationTypes.dll" /r:"$n\WPF\WindowsBase.dll" /r:Accessibility.dll /r:System.Security.dll /r:System.Management.dll /r:Microsoft.CSharp.dll /resource:assets\release.pub,release.pub src\IslandAssist.cs src\Desktop.cs src\Tray.cs src\Labels.cs src\Update.cs src\Layout.cs
+& "$n\csc.exe" @flags /out:"$stage\IslandAssist.exe" /r:"$n\WPF\UIAutomationClient.dll" /r:"$n\WPF\UIAutomationTypes.dll" /r:"$n\WPF\WindowsBase.dll" /r:Accessibility.dll /r:System.Security.dll /r:System.Management.dll /r:Microsoft.CSharp.dll /resource:assets\release.pub,release.pub src\IslandAssist.cs src\Desktop.cs src\Tray.cs src\Labels.cs src\Update.cs src\Layout.cs src\IslandDialog.cs
 Assert-Build
 & "$n\csc.exe" @flags /out:"$stage\IslandMeter.exe" /r:"$stage\$core" /r:"$stage\$wf" src\Meter.cs
 Assert-Build
@@ -38,7 +38,7 @@ $files=@('Island.exe','IslandAssist.exe','IslandMeter.exe',$core,$wf,'WebView2Lo
 Compress-Archive -LiteralPath $files -DestinationPath out/payload.zip -Force
 $setup='out\LumaIsland-Setup.exe'
 if($TestSetup){$flags+='/define:SANDBOX';$setup='out\Sandbox.exe'}
-& "$n\csc.exe" @flags /r:Microsoft.CSharp.dll /out:$setup /r:System.IO.Compression.dll /resource:out\payload.zip,payload /resource:assets\defaults.json,defaults src\Setup.cs
+& "$n\csc.exe" @flags /r:Microsoft.CSharp.dll /out:$setup /r:System.IO.Compression.dll /resource:out\payload.zip,payload /resource:assets\defaults.json,defaults src\Setup.cs src\IslandDialog.cs
 Assert-Build
 Get-FileHash $setup
 } finally { Pop-Location }

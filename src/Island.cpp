@@ -7564,7 +7564,7 @@ namespace MediaLayout {
     // from the content rect's top edge, x as an offset from the content rect's
     // horizontal center. The hit test derives its boxes from these same values.
     constexpr float kControlsY = 148.0f;
-    constexpr float kControlSpacing = 64.0f;
+    constexpr float kControlSpacing = 50.0f;
     constexpr float kNavButtonRadius = 16.0f;
     constexpr float kPlayButtonRadius = 22.0f;
     // Extra slack around each button so the round targets are comfortable to
@@ -7574,8 +7574,8 @@ namespace MediaLayout {
 
     // Expanded-layout album art, as drawn by DrawMedia.
     constexpr float kArtInsetX = 24.0f;
-    constexpr float kArtInsetY = 20.0f;
-    constexpr float kArtSize = 64.0f;
+    constexpr float kArtInsetY = 17.0f;
+    constexpr float kArtSize = 54.0f;
 
     // The expanded dashboard is faded in by DrawMedia via
     // expandedAlpha = clamp((contentHeight - 60) / 60), so anything at or below
@@ -7585,7 +7585,7 @@ namespace MediaLayout {
     // ── Source dock ──────────────────────────────────────────────────────────
     // Widest layout is 3 slots = 86px, so it ends at x=106, clear of the prev
     // button (~110). Draw code and hit test both read these.
-    constexpr float kDockLeft = 14.0f;
+    constexpr float kDockLeft = 24.0f;
     constexpr float kDockHeight = 30.0f;
     constexpr float kDockSlot = 20.0f;
     constexpr float kDockGap = 1.0f;
@@ -8627,6 +8627,7 @@ class LyricsLines {
 };
 
 struct LyricsSnapshot {
+    bool requestFailed = false;
     bool hasData = false;
     bool synced = false;
     bool notFound = false;
@@ -10536,7 +10537,7 @@ int MediaSourceDockHitTest(const MediaContentPoint& rawPt, int slotCount) {
     const float halfH = std::max(MediaLayout::kDockHitMin, MediaLayout::kDockHeight) * 0.5f;
     if (std::fabs(pt.y - MediaLayout::kControlsY) > halfH) return -1;
 
-    const float left = MediaLayout::kDockLeft;
+    const float left = MediaLayout::kDockLeft+(slotCount==2?8.f:0.f);
     const float right = left + MediaLayout::DockWidth(slotCount);
     if (pt.x < left || pt.x > right) return -1;
 
@@ -13624,6 +13625,8 @@ winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSession Select
 
 // Exe name for path-style AUMIDs (classic desktop apps), friendly name otherwise.
 std::wstring MediaSourceDisplayName(const std::wstring& aumid) {
+    if(PlayerLaunch::matches(2,aumid))return UiPair(L"Яндекс Музыка",L"Yandex Music");
+    if(PlayerLaunch::matches(1,aumid))return L"Spotify";
     std::wstring name = FriendlyMediaSourceName(aumid);
     if (name.find(L'\\') != std::wstring::npos || name.find(L'/') != std::wstring::npos ||
         name.find(L':') != std::wstring::npos) {
@@ -15822,18 +15825,19 @@ namespace CityPicker {
  }
  void click(float x,float y){
     if(x<22||x>352)return;
-    if(y>=10&&y<40){
-        if(x<86)close();
-        else if(x>=203)save(L"");
+    if(y>=12&&y<36){
+        if(x<82)close();
+        else if(x>=230)save(L"");
         return;
     }
-    if(y>=42&&y<72){if(x>=279)submit();else ForceForeground(g_hwnd);return;}
-    if(y<75||y>=165)return;
+    if(y>=44&&y<72){if(x>=279)submit();else ForceForeground(g_hwnd);return;}
+    if(y<80||y>=171)return;
     std::wstring key;
     {
         std::lock_guard guard(mu);
         if(x>=316&&data.rows.size()>3){data.page=(data.page+1)%((data.rows.size()+2)/3);dirty();return;}
-        int i=data.page*3+int(y-75)/30;
+        if(int(y-80)%32>=27 || (data.rows.size()>3 && x>=308))return;
+        int i=data.page*3+int(y-80)/32;
         if(i>=int(data.rows.size()))return;
         key=data.rows[i].key;
     }
@@ -15892,12 +15896,12 @@ namespace Panel {
 
 namespace Deck {
 int action(int card,float x,float y) {
-    if(card==11&&!Panel::read()&&x>=166&&x<=352&&y>=9&&y<40)return 7;
+    if(card==11&&!Panel::read()&&x>=166&&x<=352&&y>=12&&y<37)return 7;
     if(card==11&&Panel::read())return Panel::hit(x,y);
     if(card==10 && x>=211&&x<347&&y>=136&&y<165)return 6;
-    if(card!=11 || x<22 || x>=352 || (x>=183 && x<191) || y<40 || y>=162)return -1;
-    int row=int(y-40)/43;
-    return y-40-row*43 < 36 ? row*2+(x>=191) : -1;
+    if(card!=11 || x<22 || x>=352 || (x>=182 && x<192) || y<47 || y>=164)return -1;
+    int row=int(y-47)/42;
+    return y-47-row*42 < 33 ? row*2+(x>=192) : -1;
 }
 struct MeterTime {int minute; DWORD ms; int slot;};
 static MeterTime meterTime(const SYSTEMTIME& st) {
@@ -18394,7 +18398,7 @@ DWORD WINAPI LyricsThreadProc(void*) {
             static const double kBackoff[] = {4.0, 10.0, 30.0, 60.0};
             retryAtSec = NowSeconds() + kBackoff[std::min<size_t>(failCount - 1, 3)];
             snap.fetching = (failCount < 3);
-            snap.notFound = (failCount >= 3);
+            snap.requestFailed = true;
             Wh_Log(L"Lyrics: request FAILED for %s - %s (fail #%d), retrying later.",
                    artist.c_str(), title.c_str(), failCount);
         }
@@ -28105,21 +28109,21 @@ private:
         }else if(card==11){
           if(CityPicker::active){
             CityPicker::View v;{std::lock_guard guard(CityPicker::mu);v=CityPicker::data;}
-            box(22,11,60,27);mid(UiPair(L"Назад",L"Back"),22,11,60,27,11,hue);
-            mid(UiPair(L"Город",L"City"),86,11,110,27,13,fg);
+            box(22,12,60,24);mid(UiPair(L"Назад",L"Back"),22,12,60,24,11,hue);
+            mid(UiPair(L"Город",L"City"),90,12,132,24,13,fg);
             bool ip=settings.weatherCity.empty();
-            box(203,11,149,27,ip);mid(ip?UiPair(L"✓ По IP",L"✓ By IP"):UiPair(L"Определять по IP",L"Detect by IP"),203,11,149,27,11,hue);
-            box(22,43,251,28);
-            txt(v.query.empty()?UiPair(L"Введите город…",L"Enter city…"):v.query.substr(v.query.size()>22?v.query.size()-22:0)+L"│",31,43,236,28,12,v.query.empty()?mut:fg);
-            box(279,43,73,28,true);mid(UiPair(L"Найти",L"Search"),279,43,73,28,11,hue);
+            box(230,12,122,24,ip);mid(ip?UiPair(L"✓ По IP",L"✓ By IP"):UiPair(L"Авто по IP",L"Auto by IP"),230,12,122,24,11,hue);
+            box(22,44,248,28);
+            txt(v.query.empty()?UiPair(L"Введите город…",L"Enter city…"):v.query.substr(v.query.size()>22?v.query.size()-22:0)+L"│",33,44,226,28,12,v.query.empty()?mut:fg);
+            box(279,44,73,28,true);mid(UiPair(L"Найти",L"Search"),279,44,73,28,11,hue);
             if(v.rows.empty())mid(v.status.empty()?UiPair(L"Enter для поиска · Esc для выхода",L"Enter to search · Esc to exit"):v.status,23,91,326,36,11,mut);
-            int w=v.rows.size()>3?288:330;
+            int w=v.rows.size()>3?286:330;
             for(int j=0;j<3&&v.page*3+j<int(v.rows.size());++j){
-                auto& r=v.rows[v.page*3+j];float y=75+j*30.f;
-                box(22,y,w,28);
-                txt(r.name,30,y,122,28,11.5f,fg);txt(r.region,157,y,w-141,28,11,mut);
+                auto& r=v.rows[v.page*3+j];float y=80+j*32.f;
+                box(22,y,w,27);
+                txt(r.name,34,y,96,27,11.5f,fg);txt(r.region,140,y,w-130,27,10.5f,mut);
             }
-            if(v.rows.size()>3){box(316,75,36,88);mid(L"›",316,75,36,88,18,hue);}
+            if(v.rows.size()>3){box(316,80,36,91);mid(L"›",316,80,36,91,18,hue);}
           }else if(auto view=Panel::read()){
             box(22,12,60,27,false,0);mid(UiPair(L"Назад",L"Back"),23,12,58,27,11,hue);
             mid(view->title,86,12,177,27,13,fg);
@@ -28141,15 +28145,15 @@ private:
             }
           }else{
           title(UiPair(L"Настройки",L"Settings"),L"");
-          box(166,10,186,27,false,7);
+          box(166,12,186,25,false,7);
           auto city=settings.weatherCity;
           auto cut=city.find(L"|");
-          mid(city.empty()?UiPair(L"Город · по IP  ›",L"City · by IP  ›"):UiPair(L"Город · ",L"City · ")+city.substr(cut==city.npos?0:cut+1,14)+L"  ›",169,10,180,27,11,hue);
+          mid(city.empty()?UiPair(L"Город · по IP  ›",L"City · by IP  ›"):UiPair(L"Город · ",L"City · ")+city.substr(cut==city.npos?0:cut+1,14)+L"  ›",169,12,180,25,11,hue);
           const wchar_t* labels[]={UiPair(L"Управление  ›",L"Controls  ›"),UiPair(L"Все параметры  ›",L"All settings  ›"),autoMeter?UiPair(L"Замер · 10 мин",L"Test · 10 min"):UiPair(L"Замер · вручную",L"Test · manual"),UiPair(L"Звук · Skydive",L"Audio · Skydive"),UiPair(L"Виджеты",L"Widgets"),L"KDE Connect"};
           for(int i=0;i<6;i++){
-              float x=i%2?191:22,y=40+(i/2)*43.f;
-              box(x,y,161,36,i<2||(i==2&&autoMeter),i);
-              mid(labels[i],x+5,y,151,36,12,i>=4||i==2?hue:fg);
+              float x=i%2?192:22,y=47+(i/2)*42.f;
+              box(x,y,160,33,i<2||(i==2&&autoMeter),i);
+              mid(labels[i],x+5,y,150,33,11.5f,i>=4||i==2?hue:fg);
           }
           }
         }else{
@@ -29244,15 +29248,15 @@ private:
                 const float waveW = 56.0f;
                 const float waveH = 34.0f;
                 D2D1_RECT_F waveRect = D2D1::RectF(rect.right - 31.0f - waveW,
-                                                   rect.top + 20.0f + (artSize - waveH) * 0.5f,
+                                                   rect.top + MediaLayout::kArtInsetY + (artSize - waveH) * 0.5f,
                                                    rect.right - 31.0f,
-                                                   rect.top + 20.0f + (artSize + waveH) * 0.5f);
+                                                   rect.top + MediaLayout::kArtInsetY + (artSize + waveH) * 0.5f);
 
-                const float textLeft = artRect.right + 18.0f;
+                const float textLeft = artRect.right + 16.0f;
                 const float textRight = waveRect.left - 16.0f;
 
                 // Title — bold, prominent.
-                D2D1_RECT_F titleRect = D2D1::RectF(textLeft, rect.top + 23.0f, textRight, rect.top + 43.0f);
+                D2D1_RECT_F titleRect = D2D1::RectF(textLeft, rect.top + (state.media.albumTitle.empty()?26.f:17.f), textRight, rect.top + 43.0f);
                 const std::wstring titleText =
                     state.media.title.empty() ? std::wstring(Loc(L"Unknown")) : state.media.title;
                 if (!DrawTitleTransition(titleText, titleRect, textBrush_.Get(), now, !state.media.title.empty())) {
@@ -29261,7 +29265,7 @@ private:
                 }
 
                 // Artist — muted below title.
-                D2D1_RECT_F artistRect = D2D1::RectF(textLeft, rect.top + 43.0f, textRight, rect.top + 62.0f);
+                D2D1_RECT_F artistRect = D2D1::RectF(textLeft, rect.top + (state.media.albumTitle.empty()?46.f:37.f), textRight, rect.top + 62.0f);
                 mutedBrush_->SetOpacity(0.80f);
                 auto savedArtist=mutedBrush_->GetColor();mutedBrush_->SetColor(D2D1::ColorF(0xe7f2ff));mutedBrush_->SetOpacity(.94f);
                 DrawSwapMarquee(swapArtist_, state.media.artist, artistRect, smallTextFormat_.Get(),
@@ -29270,7 +29274,7 @@ private:
                 mutedBrush_->SetOpacity(0.75f);
 
                 if (!state.media.albumTitle.empty()) {
-                    D2D1_RECT_F albumRect = D2D1::RectF(textLeft, rect.top + 61.0f, textRight, rect.top + 78.0f);
+                    D2D1_RECT_F albumRect = D2D1::RectF(textLeft, rect.top + 55.0f, textRight, rect.top + 73.0f);
                     mutedBrush_->SetOpacity(0.70f);
                     DrawSwapMarquee(swapAlbum_, state.media.albumTitle, albumRect, smallTextFormat_.Get(),
                                     mutedBrush_.Get(), now, 28.0f, marqueeAlbumCache_, 0.12f);
@@ -29293,14 +29297,14 @@ private:
                 }
 
                 // Source line, under the artist (or under the album when there is one).
-                const float srcLineTop = rect.top + (state.media.albumTitle.empty() ? 64.0f : 80.0f);
+                const float srcLineTop = rect.top + 81.f;
 
                 const bool wantLine=settings.lyrics && settings.mediaTabLyrics;
                 if(wantLine)g_lastLyricsViewTime.store(now,std::memory_order_relaxed);
                 const auto& lyrics=state.lyrics;
                 if(wantLine && lyrics.hasData && !lyrics.lines.empty() &&
                    lyrics.matchedTitle==state.media.title && lyrics.matchedArtist==state.media.artist) {
-                    const auto area=D2D1::RectF(artRect.left,rect.top+82,rect.right-29,rect.top+103);
+                    const auto area=D2D1::RectF(artRect.left,rect.top+79,rect.right-24,rect.top+101);
                     if(lyrics.synced)DrawCollapsedLyrics(state,area,now,1,settings.karaokeLyrics);
                     else {
                         // Untimed text never pretends to be karaoke. Tap to read the next line.
@@ -29311,7 +29315,13 @@ private:
                         SkyUI::FittedText(SkyUiFor(settings,1),line+L"  ›",12,DWRITE_FONT_WEIGHT_MEDIUM,
                                           area,material_.textPrimary,DWRITE_TEXT_ALIGNMENT_CENTER);
                     }
-                } else DrawSourceLine(state.media,D2D1::RectF(textLeft,srcLineTop,textRight,srcLineTop+16.f),now);
+                } else if(wantLine && !state.media.title.empty()){
+                    const bool current=lyrics.matchedTitle==state.media.title && lyrics.matchedArtist==state.media.artist;
+                    auto status=current&&lyrics.requestFailed?UiPair(L"Не удалось загрузить текст",L"Could not load lyrics"):
+                        current&&lyrics.notFound?UiPair(L"Текст не найден",L"Lyrics not found"):UiPair(L"Ищем текст…",L"Finding lyrics…");
+                    SkyUI::FittedText(SkyUiFor(settings,1),status,11.5f,DWRITE_FONT_WEIGHT_MEDIUM,
+                        {artRect.left,rect.top+79,rect.right-24,rect.top+101},WithAlpha(material_.textPrimary,.76f),DWRITE_TEXT_ALIGNMENT_CENTER);
+                } else DrawSourceLine(state.media,D2D1::RectF(artRect.left,srcLineTop,rect.right-24,srcLineTop+16.f),now);
                 }  // end of `if (immersiveMix < 0.999f)`
                 EndImmersiveFade(normalFaded);
                 DrawImmersiveLyricsView(state, rect, settings, now, immersiveMix);
@@ -29436,14 +29446,14 @@ private:
                 if(yandex&&repeat<0)repeat=yandexRepeat.load();
                 if(repeat>=0||yandex||PlayerLaunch::matches(1,state.media.sourceAppUserModelId)){
                     const bool mini=state.mediaSources.size()>1;
-                    const float x=rect.left+(mini?80:27);
+                    const float x=rect.left+(mini?88:24);
                     auto color=repeat>0?material_.accent:material_.textPrimary;
                     auto bg=AcquireBrush(WithAlpha(color,repeat>0?.22f:.09f));
-                    if(bg)target_->FillRoundedRectangle(D2D1::RoundedRect({x,cy-14,x+(mini?28:76),cy+14},14,14),bg);
+                    if(bg)target_->FillRoundedRectangle(D2D1::RoundedRect({x,cy-14,x+(mini?28:92),cy+14},14,14),bg);
                     auto ink=WithAlpha(color,repeat<0?.48f:.97f);
                     auto pen=AcquireBrush(ink);
                     if(pen)for(float sign:{1.f,-1.f}){
-                        auto point=[&](float a,float b){return D2D1::Point2F(x+(mini?14:16)+sign*a,cy+sign*b);};
+                        auto point=[&](float a,float b){return D2D1::Point2F(x+(mini?14:21)+sign*a,cy+sign*b);};
                         auto line=[&](float a,float b,float c,float d){target_->DrawLine(point(a,b),point(c,d),pen,1.55f);};
                         line(-6,1,-6,-2);line(-6,-2,-4,-4);line(-4,-4,5,-4);
                         line(2,-7,5,-4);line(2,-1,5,-4);
@@ -29456,11 +29466,11 @@ private:
                           {x+17,cy-15,x+29,cy-3},material_.base,DWRITE_TEXT_ALIGNMENT_CENTER);
                     }
                     if(!mini)SkyUI::FittedText(SkyUiFor(settings,1),label,11,DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                        {x+24,cy-14,x+72,cy+14},ink,DWRITE_TEXT_ALIGNMENT_CENTER);
+                        {x+32,cy-14,x+86,cy+14},ink,DWRITE_TEXT_ALIGNMENT_CENTER);
                 }
                 if(int app=PlayerLaunch::service(state.media.sourceAppUserModelId)){
-                    float left=rect.right-103;
-                    auto pill=D2D1::RoundedRect({left,cy-14,left+76,cy+14},14,14);
+                    float left=rect.right-116;
+                    auto pill=D2D1::RoundedRect({left,cy-14,left+92,cy+14},14,14);
                     auto brush=AcquireBrush(WithAlpha(material_.textPrimary,.10f));
                     target_->FillRoundedRectangle(pill,brush);
                     int v=PlayerVolume::level[app].load();
@@ -29468,7 +29478,7 @@ private:
                         SkyUI::FittedText(SkyUiFor(settings,1),t,size,DWRITE_FONT_WEIGHT_SEMI_BOLD,
                           {left+dx,cy-14,left+dx+24,cy+14},WithAlpha(material_.textPrimary,v<0?.48f:.93f),DWRITE_TEXT_ALIGNMENT_CENTER);
                     };
-                    item(1,L"−",14);item(26,v<0?L"—":std::to_wstring(v),11);item(51,L"+",14);
+                    item(5,L"−",14);item(34,v<0?L"·":std::to_wstring(v),11);item(63,L"+",14);
                 }
                 target_->SetTransform(playerZoneOldTransform);
                 if (sideLyricsExtra > 1.0f) {
@@ -30771,7 +30781,7 @@ private:
 
         // ── Drawing ──────────────────────────────────────────────────────────
         const float cy = rect.top + MediaLayout::kControlsY;
-        const float x0 = rect.left + MediaLayout::kDockLeft;
+        const float x0 = rect.left + MediaLayout::kDockLeft+(slots.count==2?8.f:0.f);
         const D2D1_RECT_F pill = D2D1::RectF(x0, cy - MediaLayout::kDockHeight * 0.5f,
                                              x0 + MediaLayout::DockWidth(slots.count),
                                              cy + MediaLayout::kDockHeight * 0.5f);
@@ -30783,7 +30793,7 @@ private:
 
         // Active indicator: slides between slots.
         const float stride = MediaLayout::kDockSlot + MediaLayout::kDockGap;
-        const float indCx = rect.left + MediaLayout::DockSlotLeft(0) + dockIndPos_ * stride +
+        const float indCx = rect.left + (slots.count==2?8.f:0.f) + MediaLayout::DockSlotLeft(0) + dockIndPos_ * stride +
                             MediaLayout::kDockSlot * 0.5f;
         const float indR = MediaLayout::kDockSlot * 0.5f;
         ComPtr<ID2D1SolidColorBrush> indFill;
@@ -30796,7 +30806,7 @@ private:
 
         for (int i = 0; i < slots.count; ++i) {
             const D2D1_POINT_2F c = D2D1::Point2F(
-                rect.left + MediaLayout::DockSlotLeft(i) + MediaLayout::kDockSlot * 0.5f, cy);
+                rect.left + (slots.count==2?8.f:0.f) + MediaLayout::DockSlotLeft(i) + MediaLayout::kDockSlot * 0.5f, cy);
             const float active = Clamp(1.0f - std::fabs(dockIndPos_ - static_cast<float>(i)), 0.0f, 1.0f);
             const float lit = std::max(active, dockHover_[i]);
             const float opacity = 0.5f + 0.5f * lit;  // 50% idle, 100% active / hovered
@@ -32741,7 +32751,7 @@ private:
     }
 
     void DrawClipboard(const SharedState& state, D2D1_RECT_F rect) {
-        SkyUI::FittedText(SkyUiFor(*CurrentSettings(),1),state.clipboard.text,13,DWRITE_FONT_WEIGHT_SEMI_BOLD,{rect.left+14,rect.top+3,rect.right-14,rect.bottom-3},material_.textPrimary,DWRITE_TEXT_ALIGNMENT_CENTER);
+        SkyUI::FittedText(SkyUiFor(*CurrentSettings(),1),state.clipboard.text,11.5f,DWRITE_FONT_WEIGHT_SEMI_BOLD,{rect.left+14,rect.top+3,rect.right-14,rect.bottom-3},material_.textPrimary,DWRITE_TEXT_ALIGNMENT_CENTER);
 
     }
 
@@ -34489,8 +34499,8 @@ Activity ActivityForKind(IslandKind kind, const Settings& settings, const Shared
             activity.height = 44.0f;
             break;
         case IslandKind::Clipboard:
-            activity.width = 340.0f;
-            activity.height = 56.0f;
+            activity.width = 192.0f;
+            activity.height = 38.0f;
             break;
         case IslandKind::Notification:
             activity.width = 360.0f;
@@ -37350,12 +37360,12 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     if(vp.valid&&vp.height>130&&!g_tabAnimating.load()&&fabsf(vp.y-MediaLayout::kControlsY)<=15){
                         bool mini;
                         {std::lock_guard guard(g_stateMutex);mini=g_state.mediaSources.size()>1;}
-                        if(vp.x>=(mini?80:27)&&vp.x<=(mini?108:103)){CycleRepeat();return 0;}
-                        float dx=vp.x-vp.width+103;
-                        if(dx>=0&&dx<=76){
+                        if(vp.x>=(mini?88:24)&&vp.x<=116){CycleRepeat();return 0;}
+                        float dx=vp.x-vp.width+116;
+                        if(dx>=0&&dx<=92){
                             int app;
                             {std::lock_guard lock(g_stateMutex);app=PlayerLaunch::service(g_state.media.sourceAppUserModelId);}
-                            if(app){PlayerVolume::request(app,dx<26?-1:dx>50?1:0);return 0;}
+                            if(app){PlayerVolume::request(app,dx<31?-1:dx>61?1:0);return 0;}
                         }
                     }
                     // Source dock: "+N" opens the list, another slot switches to it.

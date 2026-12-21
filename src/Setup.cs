@@ -156,14 +156,19 @@ static class Setup {
   Forget();
  }
  static bool Prompt(ref bool boot){
-  using(var f=new Form{Icon=Icon.ExtractAssociatedIcon(here),Text=Tr("Установка Luma Island","Install Luma Island"),StartPosition=FormStartPosition.CenterScreen,ClientSize=new Size(532,425),AutoScaleMode=AutoScaleMode.Dpi,
-     FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,BackColor=Color.FromArgb(23,26,36),ForeColor=Color.White,Font=new Font("Segoe UI",10)}){
-   f.Controls.Add(new Label{Text="Luma Island   1.0.6",Bounds=new Rectangle(26,18,490,54),Font=new Font("Segoe UI Semibold",23)});
-   f.Controls.Add(new Label{Bounds=new Rectangle(30,85,470,206),Text=Tr("Для текущего пользователя Windows x64. Параметры сохраняются при обновлении. Настройки на последней странице островка.\r\n\r\nПрограмма проверяет подписанные обновления на GitHub. Для погоды по умолчанию используется IP. Можно задать город в параметрах.\r\n\r\nДля замера скорости нужен WebView2. Телефоны, плееры и Wave Link подключаются отдельно. Маршрутизация звука останется прежней.","For the current Windows x64 user. Updates preserve settings. Find settings on the last page.\r\n\r\nThe app checks GitHub for signed updates. Weather uses IP by default. Choose a city in Settings.\r\n\r\nSpeed tests require WebView2. Phones, players and Wave Link are optional. Audio routing stays unchanged.")});
-   var startup=new CheckBox{Text=Tr("Запускать с Windows","Start with Windows"),Checked=boot,Bounds=new Rectangle(30,297,355,32)};
-   var ok=new Button{Text=Current()==null?Tr("Установить","Install"):Tr("Обновить","Update"),Bounds=new Rectangle(300,359,202,42),DialogResult=DialogResult.OK,BackColor=Color.FromArgb(173,219,255),ForeColor=Color.Black,FlatStyle=FlatStyle.Flat};
-   var cancel=new Button{Text=Tr("Отмена","Cancel"),Bounds=new Rectangle(30,359,119,42),DialogResult=DialogResult.Cancel,FlatStyle=FlatStyle.Flat};
-   f.Controls.AddRange(new Control[]{startup,ok,cancel});f.CancelButton=cancel;f.AcceptButton=ok;
+  bool update=Current()!=null;
+  using(var f=new IslandDialog(Tr("Установка Luma Island","Install Luma Island"),"v"+VersionText,433)){
+   f.LabelAt(update?Tr("Обновить Luma Island","Update Luma Island"):Tr("Установить Luma Island","Install Luma Island"),24,64,456,44,19,IslandDialog.Ink,true);
+   f.LabelAt(Tr("Windows x64  ·  Для текущего пользователя","Windows x64  ·  Current user"),27,109,448,24,10,IslandDialog.Mint,true);
+   f.LabelAt(Tr("Ваши настройки сохраняются при обновлении. Подписанные обновления загружаются с GitHub.","Updates keep your preferences. Signed updates are downloaded from GitHub."),27,150,450,45,10.5f,IslandDialog.Ink);
+   f.LabelAt(Tr("Город для погоды определяется по IP. Его можно изменить на последней странице островка.","Weather uses your IP location. You can change your city on the last page of the island."),27,202,450,45,10,IslandDialog.Dim);
+   f.LabelAt(Tr("Замеры скорости требуют WebView2. Телефоны, плееры и Wave Link подключаются отдельно. Аудиомаршруты сохранятся.","Speed tests require WebView2. Phones, players and Wave Link are optional. Audio routing stays unchanged."),27,251,450,60,10,IslandDialog.Dim);
+   var startup=new CheckBox{Text=Tr("Запускать с Windows","Start with Windows"),Checked=boot,Bounds=new Rectangle(29,318,443,32),Cursor=Cursors.Hand};
+   f.Controls.Add(startup);
+   var ok=f.ActionButton(update?Tr("Обновить","Update"):Tr("Установить","Install"),242,367,234,true);
+   ok.DialogResult=DialogResult.OK;
+   var cancel=f.ActionButton(Tr("Отмена","Cancel"),28,367,202,false);cancel.DialogResult=DialogResult.Cancel;
+   f.CancelButton=cancel;f.AcceptButton=ok;f.Finish();
    if(f.ShowDialog()!=DialogResult.OK)return false;boot=startup.Checked;return true;
   }
  }
@@ -173,7 +178,7 @@ static class Setup {
   try{
    if(!Environment.Is64BitOperatingSystem||Environment.OSVersion.Platform!=PlatformID.Win32NT)throw new PlatformNotSupportedException(Tr("Нужна Windows x64.","Windows x64 is required."));
    if(command=="/remove"&&!Sandbox){
-    if(MessageBox.Show(Tr("Закрыть и удалить Luma Island? Личные настройки сохранятся.","Quit and uninstall Luma Island? Your preferences will be retained."),"Luma Island",MessageBoxButtons.YesNo)!=DialogResult.Yes)return 0;
+    if(!IslandDialog.Notice(Tr("Удалить Luma Island?","Remove Luma Island?"),Tr("Закрыть и удалить Luma Island? Личные настройки сохранятся.","Quit and uninstall Luma Island? Your preferences will be retained."),Tr("Удалить","Remove"),Tr("Отмена","Cancel")))return 0;
     string copy=Path.Combine(Path.GetTempPath(),"Luma-Remove-"+Guid.NewGuid().ToString("N")+".exe");
     File.Copy(here,copy);Process.Start(copy,"/finish "+Process.GetCurrentProcess().Id);return 0;
    }
@@ -186,11 +191,11 @@ static class Setup {
     if(command=="/update"&&(args.Length!=2||args[1]!=VersionText||Current()==null||Version.Parse(Path.GetFileName(Current()).Split('-')[1])>=Version.Parse(VersionText)))throw new InvalidDataException(Tr("Версия установщика не подходит.","Incompatible installer version."));
     if(command==""&&!Prompt(ref boot))return 0;
     Install(boot,Sandbox&&command=="/fail");
-    if(command=="")MessageBox.Show(Tr("Готово. Настройки на последней странице островка. Автозапуск и выход в трее.","Done. Find settings on the last page. Use the tray to manage startup or quit."),"Luma Island");
+    if(command=="")IslandDialog.Notice(Tr("Готово","All set"),Tr("Настройки на последней странице островка. Автозапуск и выход в трее.","Find settings on the last page. Use the tray to manage startup or quit."),Tr("Закрыть","Close"));
    }
    return 0;
   }catch(Exception ex){
-   if(!Sandbox&&command!="/quiet")MessageBox.Show(Tr("Не удалось выполнить операцию. ","Operation failed. ")+ex.Message,"Luma Island");
+   if(!Sandbox&&command!="/quiet")IslandDialog.Notice(Tr("Ошибка установки","Setup error"),ex.Message,Tr("Закрыть","Close"));
    return 1;
   }
  }

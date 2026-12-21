@@ -51,20 +51,21 @@ sealed partial class IslandAssist {
  Form keyWindow;
  void ConfigureGemini(){
   if(keyWindow!=null){keyWindow.Activate();return;}
-  var f=keyWindow=new Form{Text="Luma Island · Gemini",StartPosition=FormStartPosition.CenterScreen,
-    ClientSize=new Size(506,394),BackColor=Color.FromArgb(27,29,38),ForeColor=Color.White,
-    FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,TopMost=true,
-    Font=new Font("Segoe UI",10f),AutoScaleDimensions=new SizeF(96,96),AutoScaleMode=AutoScaleMode.Dpi};
-  var heading=new Label{Text=smartLayout?Tr("Заменить личный ключ Gemini","Replace personal Gemini key"):Tr("Подключить Gemini","Connect Gemini"),Bounds=new Rectangle(22,16,440,32),Font=new Font("Segoe UI",14,FontStyle.Bold)};
-  var model=new Label{Text=Tr("Модель выбрана · Gemini 3.1 Flash-Lite","Selected model · Gemini 3.1 Flash-Lite"),Bounds=new Rectangle(22,51,464,24),ForeColor=Color.LightSkyBlue};
-  var text=new Label{Text=Tr("1. Откройте Google AI Studio по ссылке ниже.\r\n2. Нажмите Create API key, выберите проект и скопируйте ключ.\r\n3. Вставьте его сюда и нажмите «Проверить и сохранить».","1. Open Google AI Studio using the link below.\r\n2. Click Create API key, select a project and copy your key.\r\n3. Paste it here and click Verify and save."),Bounds=new Rectangle(22,81,464,84)};
-  var privacy=new Label{Text=Tr("В Google уходит схема без снимков и текста. Используется квота вашего проекта. Без ключа размещение локальное.","Google receives rectangles only, no screen images or text. Your project quota applies. Without a key placement is local."),Bounds=new Rectangle(22,276,462,58),ForeColor=Color.LightSteelBlue};
-  var input=new TextBox{UseSystemPasswordChar=true,MaxLength=256,Bounds=new Rectangle(24,201,458,28),BackColor=Color.FromArgb(49,52,65),ForeColor=Color.White,BorderStyle=BorderStyle.FixedSingle};
-  var link=new LinkLabel{Text=Tr("Получить ключ в Google AI Studio","Get a key in Google AI Studio"),Bounds=new Rectangle(22,169,459,24),LinkColor=Color.LightSkyBlue};
+  var f=new IslandDialog("Luma Island · Gemini",Tr("Умное размещение","Smart placement"),446);
+  keyWindow=f;f.TopMost=true;
+  f.LabelAt(smartLayout?Tr("Заменить ключ Gemini","Replace Gemini key"):Tr("Подключить Gemini","Connect Gemini"),24,61,458,41,19,IslandDialog.Ink,true);
+  f.LabelAt("Gemini 3.1 Flash-Lite",27,104,435,23,10,IslandDialog.Mint,true);
+  f.LabelAt(Tr("В Google AI Studio нажмите Create API key, выберите проект и скопируйте ключ.","In Google AI Studio, choose Create API key, select your project and copy the key."),27,137,450,46,10.5f,IslandDialog.Ink);
+  var link=new LinkLabel{Text=Tr("Открыть Google AI Studio  ↗","Open Google AI Studio  ↗"),Bounds=new Rectangle(26,189,450,26),LinkColor=IslandDialog.Mint,ActiveLinkColor=Color.White,LinkBehavior=LinkBehavior.HoverUnderline};
+  f.Controls.Add(link);
+  var field=new Panel{Bounds=new Rectangle(28,225,448,44),BackColor=IslandDialog.Well};
+  var input=new TextBox{UseSystemPasswordChar=true,MaxLength=256,Bounds=new Rectangle(13,11,419,24),BackColor=IslandDialog.Well,ForeColor=Color.White,BorderStyle=BorderStyle.None,AccessibleName="Gemini API key",Font=new Font("Segoe UI",11)};
+  field.Controls.Add(input);f.Controls.Add(field);
+  var msg=f.LabelAt(smartLayout?Tr("Ключ уже сохранён. Вставьте новый, чтобы заменить его.","A key is saved. Paste a new key to replace it."):Tr("Вставьте личный API-ключ в поле выше.","Paste your personal API key above."),27,273,450,40,9.5f,IslandDialog.Dim);
+  f.LabelAt(Tr("Google получает только координаты без снимков и текста. Используется квота вашего проекта. Без ключа островок выбирает место на этом ПК.","Only coordinates go to Google. Screenshots and text stay private. Your project quota applies. Without a key, placement runs locally."),27,319,450,55,9.5f,IslandDialog.Dim);
+  var save=f.ActionButton(Tr("Проверить и сохранить","Verify and save"),241,383,235,true);
+  var local=f.ActionButton(smartLayout?Tr("Удалить ключ","Delete key"):Tr("Оставить локально","Keep local"),28,383,201,false);
   link.LinkClicked+=delegate{try{System.Diagnostics.Process.Start("https://aistudio.google.com/apikey");}catch{}};
-  var msg=new Label{Text=smartLayout?Tr("Ключ сохранён для текущей учётной записи Windows.","Key saved for this Windows account."):Tr("Вставьте свой ключ в поле выше.","Paste your key in the field above."),Bounds=new Rectangle(22,232,464,42),ForeColor=Color.LightSteelBlue};
-  var save=new Button{Text=Tr("Проверить и сохранить","Verify and save"),Bounds=new Rectangle(246,342,236,36),BackColor=Color.FromArgb(61,85,148),FlatStyle=FlatStyle.Flat};
-  var local=new Button{Text=smartLayout?Tr("Удалить ключ","Delete key"):Tr("Оставить локально","Keep local"),Bounds=new Rectangle(22,342,205,36),FlatStyle=FlatStyle.Flat};
   local.Click+=delegate{
    try{if(smartLayout)StoreKey(null);f.Close();}catch{msg.Text=Tr("Не удалось удалить ключ.","Unable to remove key.");}
   };
@@ -85,7 +86,7 @@ sealed partial class IslandAssist {
     save.Enabled=local.Enabled=input.Enabled=true;
    }
   };
-  f.Controls.AddRange(new Control[]{heading,model,text,input,link,msg,privacy,save,local});
+  f.Finish();
   f.AcceptButton=save;f.Shown+=delegate{input.Focus();};
   f.FormClosed+=delegate{input.Clear();keyWindow=null;};f.Show();
  }
