@@ -139,3 +139,15 @@ try{
  if($out.Top -ne 151 -or $out.Left -ne $panelOrigin.Left){throw "panel overlap $out"}
 }finally{$g.Dispose();$bmp.Dispose()}
 "Panel edges and self-exclusion OK"
+foreach($cls in 'player-container style-scope ytd-reel-video-renderer','video-stream html5-main-video','html5-video-container','html5-video-player ytp-hide-controls'){
+ if(!$t.GetMethod('VideoClass',$flags).Invoke($null,@($cls))){throw 'missing web player'}
+}
+$short=[Drawing.Rectangle]::new(571,122,406,712)
+$zone=$t.GetMethod('WindowZones',$flags).Invoke($null,@([Drawing.Rectangle]::Empty,$screen,1.0,$false,$false))
+$zone.ProtectVideo($short)
+$zone.Reserve([Drawing.Rectangle]::new(0,0,1440,124))
+$zone.Add([Drawing.Rectangle]::new(0,124,180,720))
+$pick=$nearest.Invoke($null,@($screen,$panelOrigin,$zone))
+$pos=$slotMethod.Invoke($null,@($screen,$panelOrigin,$pick))
+if($pick -lt 0 -or $pos.IntersectsWith($short) -or $pos.Top -lt 124){throw 'portrait overlap'}
+'Portrait video OK'

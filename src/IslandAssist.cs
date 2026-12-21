@@ -72,6 +72,7 @@ sealed partial class IslandAssist:NativeWindow {
  sealed class Obstacles:List<Rectangle>{
   public readonly List<Rectangle> chrome=new List<Rectangle>(),controls=new List<Rectangle>();
   public Rectangle header;
+  public readonly HashSet<Rectangle> visual=new HashSet<Rectangle>();
   public readonly List<Rectangle> video=new List<Rectangle>();
   public void ProtectVideo(Rectangle r){
    if(video.Contains(r))return;
@@ -145,9 +146,9 @@ sealed partial class IslandAssist:NativeWindow {
    foreach(var r in list){
     if(r.Top>=q.Bottom)break;
     if(!q.IntersectsWith(r))continue;
-    int kind=chrome.Contains(r)?4:video.Contains(r)?2:controls.Contains(r)?1:0;
+    int kind=video.Contains(r)?8:chrome.Contains(r)?4:controls.Contains(r)?1:0;
     hits|=kind;
-    var a=Rectangle.Intersect(q,r);score+=(double)a.Width*a.Height*(kind==2?1000:kind+1);
+    var a=Rectangle.Intersect(q,r);score+=(double)a.Width*a.Height*(kind==8?1000:kind+1);
     if(hits>rank||(hits==rank&&score>=min))break;
    }
    if(hits<rank||score<min){rank=hits;min=score;best=FreePoint|((y-area.Top)<<15)|(x-area.Left+original.Width/2);}
@@ -159,6 +160,8 @@ sealed partial class IslandAssist:NativeWindow {
   if(String.IsNullOrEmpty(cls))return false;
   foreach(string part in cls.Split(' ')){
    string role=part.Split('_')[0];
+   if(role=="html5-video-player"||role=="html5-video-container"||role=="html5-main-video"||
+      role=="video-stream"||role=="ytd-reel-video-renderer"||role=="video-js"||role=="vjs-tech")return true;
    if(role=="videoWrapper"||role=="tileChild"||role=="streamVideo"||role=="pictureInPictureVideo")return true;
   }
   return false;
@@ -194,17 +197,58 @@ sealed partial class IslandAssist:NativeWindow {
   }
   return edges;
  }
- static void ProtectPanelEdges(Rectangle area,Rectangle window,Rectangle home,Obstacles zones,double scale){
-  int edge=(int)Math.Round(96*scale);
-  var region=Rectangle.Intersect(Rectangle.Intersect(window,area),
-    new Rectangle(home.Left-edge,area.Top,home.Width+2*edge,Math.Min(400,(int)(218*scale))));
-  if(region.Width<home.Width+96||region.Height<48||region.Width>1600)return;
+ // Inspect the current display in physical pixels. Sample several rows per
+ // tile and combine adjacent busy tiles before the nearest-gap search.
+ static List<Rectangle> VisualRegions(Bitmap frame,Rectangle display,Rectangle area,Rectangle mask,int tile){
+  var list=new List<Rectangle>();
+  int w=frame.Width,h=frame.Height;
+  if(w!=display.Width||h!=display.Height||tile<8)return list;
+  var row=new int[w];var count=new int[(w+tile-1)/tile];
+  var pixels=frame.LockBits(new Rectangle(0,0,w,h),System.Drawing.Imaging.ImageLockMode.ReadOnly,System.Drawing.Imaging.PixelFormat.Format32bppArgb);
   try{
-   using(var band=new Bitmap(region.Width,region.Height)){
-    using(var g=Graphics.FromImage(band))g.CopyFromScreen(region.Location,Point.Empty,region.Size);
-    foreach(var r in PanelEdges(band,region,home,(int)Math.Ceiling(8*scale)))zones.Reserve(r);
+   for(int top=0;top<h;top+=tile){
+    Array.Clear(count,0,count.Length);
+    for(int y=top+1;y<Math.Min(h,top+tile);y+=4){
+     int sy=display.Top+y;
+     if(sy<area.Top||sy>=area.Bottom)continue;
+     Marshal.Copy(IntPtr.Add(pixels.Scan0,y*pixels.Stride),row,0,w);
+     bool skip=sy>=mask.Top&&sy<mask.Bottom;
+     for(int x=3;x<w;x+=3){
+      if(skip&&x>=mask.Left-display.Left&&x<mask.Right-display.Left+3)continue;
+      int a=row[x],b=row[x-3];
+      if(a==b)continue;
+      if(Math.Abs((a&255)-(b&255))+Math.Abs(((a>>8)&255)-((b>>8)&255))+Math.Abs(((a>>16)&255)-((b>>16)&255))>=82)count[x/tile]++;
+     }
+    }
+    for(int i=0;i<count.Length;i++){
+     if(count[i]<3)continue;
+     int left=i*tile;
+     while(i+1<count.Length&&count[i+1]>=3)i++;
+     var r=Rectangle.Intersect(area,new Rectangle(display.Left+left-4,display.Top+top-4,(i+1)*tile-left+8,tile+8));
+     if(r.Width>0&&r.Height>0)list.Add(r);
+    }
    }
-  }catch(System.ComponentModel.Win32Exception){}catch(ArgumentException){}catch(ExternalException){}
+  }finally{frame.UnlockBits(pixels);Array.Clear(row,0,w);}
+  return list;
+ }
+ static void InspectMonitor(Rectangle display,Rectangle area,Rectangle window,Rectangle home,Rectangle mask,Obstacles zones,double scale,bool browser,bool desktop){
+  if(display.Width<=0||display.Height<=0||desktop)return; // shell icons are read via UIA, ignore wallpaper
+  try{
+   using(var frame=new Bitmap(display.Width,display.Height)){
+    using(var g=Graphics.FromImage(frame))g.CopyFromScreen(display.Location,Point.Empty,display.Size);
+    if(browser){
+     int edge=(int)Math.Round(96*scale);
+     var region=Rectangle.Intersect(Rectangle.Intersect(window,area),new Rectangle(home.Left-edge,area.Top,home.Width+2*edge,Math.Min(400,(int)(218*scale))));
+     if(region.Width>=home.Width+96&&region.Height>=48&&region.Width<=1600){
+      var src=region;src.Offset(-display.Left,-display.Top);
+      using(var band=frame.Clone(src,frame.PixelFormat))
+       foreach(var r in PanelEdges(band,region,home,(int)Math.Ceiling(8*scale)))zones.Reserve(r);
+     }
+    }
+    var visual=VisualRegions(frame,display,area,mask,Math.Max(16,(int)Math.Round(16*scale)));
+    zones.visual.UnionWith(visual);zones.AddRange(visual);
+   }
+  }catch(System.ComponentModel.Win32Exception){}catch(ArgumentException){}catch(ExternalException){}catch(OutOfMemoryException){}
  }
  static Obstacles ReadBounds(IntPtr h,bool discord){
   bool desktop=DesktopClass(WindowClass(h));
@@ -215,14 +259,18 @@ sealed partial class IslandAssist:NativeWindow {
   }
   var rects=new Obstacles();
   var req=new CacheRequest();req.Add(A.BoundingRectangleProperty);req.Add(A.IsOffscreenProperty);req.Add(A.ControlTypeProperty);
-  if(discord)req.Add(A.ClassNameProperty);
+  string cls=WindowClass(h);
+  bool web=cls.StartsWith("Chrome_",StringComparison.Ordinal)||cls=="MozillaWindowClass";
+  bool media=discord||web;
+  var images=new List<Rectangle>();
+  if(media)req.Add(A.ClassNameProperty);
   req.AutomationElementMode=AutomationElementMode.None;
   var root=A.FromHandle(h);
   using(req.Activate()){
    Condition filter=new OrCondition(Is(CT.Edit),Is(CT.Button),Is(CT.ComboBox),Is(CT.SplitButton),
      Is(CT.CheckBox),Is(CT.RadioButton),Is(CT.TabItem),Is(CT.MenuItem),Is(CT.Hyperlink),Is(CT.Slider),
      Is(CT.ProgressBar),Is(CT.Spinner),Is(CT.StatusBar),Is(CT.Text),Is(CT.Image),Is(CT.ListItem),Is(CT.TreeItem),Is(CT.HeaderItem),Is(CT.DataItem),Is(CT.Tab),Is(CT.ToolBar),Is(CT.Header));
-   if(discord)filter=new OrCondition(filter,Is(CT.Group),Is(CT.Image),Is(CT.Pane),Is(CT.Custom));
+   if(media)filter=new OrCondition(filter,Is(CT.Group),Is(CT.Image),Is(CT.Pane),Is(CT.Custom));
    if(desktop)filter=Is(CT.ListItem);
    foreach(A c in All(root,filter)){
     var b=c.Cached.BoundingRectangle;if(b.IsEmpty||c.Cached.IsOffscreen||b.Width<3||b.Height<3)continue;
@@ -230,17 +278,25 @@ sealed partial class IslandAssist:NativeWindow {
     // Some providers expose the entire document as a tab container.
     if((c.Cached.ControlType==CT.Tab||c.Cached.ControlType==CT.ToolBar||c.Cached.ControlType==CT.Header)&&b.Height>160)continue;
     var box=Rectangle.FromLTRB((int)Math.Floor(b.Left)-6,(int)Math.Floor(b.Top)-6,(int)Math.Ceiling(b.Right)+6,(int)Math.Ceiling(b.Bottom)+6);
-    if(discord){
+    if(media){
      var type=c.Cached.ControlType;
      if(b.Width>=96&&b.Height>=54&&VideoClass(c.Cached.ClassName)){
       rects.ProtectVideo(box);continue;
      }
      if(type==CT.Group||type==CT.Pane||type==CT.Custom)continue;
+     if(web&&type==CT.Image&&b.Height>120){images.Add(box);continue;}
     }
     rects.Add(box);
     if(c.Cached.ControlType!=CT.Text&&c.Cached.ControlType!=CT.Image)rects.controls.Add(box);
    }
-  }return rects;
+  }
+  // A blurred backdrop can extend well past a portrait video on both sides.
+  // Do not reserve it as another video. The pixel pass still checks its margins.
+  foreach(var image in images.Distinct()){
+   if(rects.video.Any(v=>image.Contains(v)&&v.Height>v.Width&&image.Width>v.Width*1.35&&image.Height>v.Height*1.1))continue;
+   rects.Add(image);
+  }
+  return rects;
  }
  const string Pref=@"HKEY_CURRENT_USER\Software\LumaIsland\Positions";
  void Reply(int op,int n){PostMessage(host,Msg,(IntPtr)op,(IntPtr)n);}
@@ -366,7 +422,9 @@ sealed partial class IslandAssist:NativeWindow {
  }
  void Check(){
   delay.Stop();
-  var area=Screen.FromPoint(new Point(anchorX,anchorY)).WorkingArea;
+  var monitor=Screen.FromPoint(new Point(anchorX,anchorY));
+  var display=monitor.Bounds;
+  var area=monitor.WorkingArea;
   IntPtr fg=GetForegroundWindow(),h=fg;Box w;
   if(!GetWindowRect(h,out w))return;
   var intersection=Rectangle.Intersect(Rectangle.FromLTRB(w.L,w.T,w.R,w.B),area);
@@ -408,9 +466,12 @@ sealed partial class IslandAssist:NativeWindow {
   ThreadPool.QueueUserWorkItem(delegate{
    int result=Math.Max(0,measured);var cost=Stopwatch.StartNew();
    try{
+    Rectangle mask=Rectangle.Inflate(Slot(area,original,measured<0?2:measured),6,6);
     // Owned palettes and small topmost windows can obscure either candidate.
     EnumWindows(delegate(IntPtr q,IntPtr unused){
       Box b;uint owner;GetWindowThreadProcessId(q,out owner);int cloaked;
+      if(owner==hostPid&&q!=host&&IsWindowVisible(q)&&WindowClass(q)=="DynamicIslandBackdrop"&&GetWindowRect(q,out b))
+       mask=Rectangle.Inflate(Rectangle.FromLTRB(b.L,b.T,b.R,b.B),8,8);
       if(q!=h&&q!=host&&owner!=hostPid&&IsWindowVisible(q)&&!IsIconic(q)&&
          (q==fg||GetWindow(q,4)==h||(GetWindowLong(q,-20)&8)!=0)&&
          DwmGetWindowAttribute(q,14,out cloaked,4)==0&&cloaked==0&&GetWindowRect(q,out b)&&!Overlay(q)&&!BackgroundSurface(q)){
@@ -423,11 +484,11 @@ sealed partial class IslandAssist:NativeWindow {
      var items=desktop?DesktopBounds(h):ReadBounds(h,name.StartsWith("Discord",StringComparison.OrdinalIgnoreCase));
      if(desktop)preferred=0;
      RevealCenter(blockers,area,original,items);
-     if(browser&&!desktop&&win.IntersectsWith(original))ProtectPanelEdges(area,win,original,blockers,scale);
+     InspectMonitor(display,area,win,original,mask,blockers,scale,browser,desktop);
      blockers.video.AddRange(items.video);
      blockers.AddRange(items);blockers.controls.AddRange(items.controls);
     }
-    scanMs=(int)Math.Max(2200,Math.Min(8500,cost.ElapsedMilliseconds*20));
+    scanMs=(int)Math.Max(1200,Math.Min(4800,cost.ElapsedMilliseconds*9));
     if(!desktop&&cost.ElapsedMilliseconds>900){slowH=h;retry=DateTime.UtcNow.AddSeconds(20);}
     int center=TopCenter(area,original,blockers);
     if(center>=0)result=2;
@@ -440,11 +501,11 @@ sealed partial class IslandAssist:NativeWindow {
       var target=Slot(area,original,2);
       Func<Rectangle,double> distance=r=>Math.Pow(r.Left-target.Left,2)+Math.Pow(r.Top-target.Top,2);
       if(measured>=FreePoint&&SafeChoice(measured,area,original,blockers)&&
-         distance(Slot(area,original,measured))<=distance(exact)+16)result=measured;
+         Math.Sqrt(distance(Slot(area,original,measured)))<=Math.Sqrt(distance(exact))+10)result=measured;
       if(preferred>0&&SafeChoice(preferred,area,original,blockers)&&distance(Slot(area,original,preferred))<=distance(exact)+16)
        result=preferred;
       if(epoch==generation&&fg==GetForegroundWindow())
-       result=Suggest(area,original,blockers,result,!desktop&&h==fg?h:IntPtr.Zero,epoch);
+       result=Suggest(area,original,blockers,result,!desktop&&(h==fg||imageMode==2)?h:IntPtr.Zero,epoch,display);
      }else result=LeastOverlap(area,original,blockers);
     }
    }catch{scanMs=5000;if(desktop&&SafeChoice(2,area,original,blockers))result=2;}

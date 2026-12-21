@@ -28,3 +28,12 @@ $argv=[object[]]::new(5)
 $argv[0]='{}';$argv[1]=$dummy;$argv[2]=[byte[]]@(0,1,2);$argv[3]='[]';$argv[4]=$reject
 if($t.GetMethod("RequestPoint",$flags).Invoke($null,$argv) -ne -1){throw 'missing consent gate'}
 "Crop scope and disabled image requests OK"
+$region=$t.GetMethod('ImageRegion',$flags)
+foreach($d in @([Drawing.Rectangle]::new(0,0,1440,900),[Drawing.Rectangle]::new(-1280,-55,1280,1024),[Drawing.Rectangle]::new(1440,-150,2560,1440))){
+ $work=$d;$work.Height-=48
+ $origin=[Drawing.Rectangle]::new($work.Left+400,$work.Top+12,320,44)
+ if($region.Invoke($null,@(2,$d,$work,$work,$origin,$origin)) -ne $d){throw 'Full resolution failed'}
+ if(!$region.Invoke($null,@(0,$d,$work,$work,$origin,$origin)).IsEmpty){throw 'opt out'}
+ if($region.Invoke($null,@(1,$d,$work,$work,$origin,$origin)).Width -gt 640){throw 'crop enlarged'}
+}
+'Three display layouts, full, crop and off OK'
