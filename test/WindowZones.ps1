@@ -238,3 +238,38 @@ if($latch.Resolve($low,$gap,$work,$origin,$set,[IntPtr]1,4600) -ne $gap){throw "
 $set.Add($pos);$set.controls.Add($pos)
 if($latch.Resolve($gap,$low,$work,$origin,$set,[IntPtr]1,4700) -ne $low){throw "toolbar button ignored"}
 "Split editor gap and stable return OK"
+# Animated scenery is not a HUD. Only persistent glyphs should move the pill.
+$surface=$t.GetMethod('GameSurface',$flags)
+if(!$surface.Invoke($null,@('CustomRender',$screen,$screen,$false,$false,$false))){throw 'fullscreen game'}
+if($surface.Invoke($null,@('Chrome_WidgetWin_1',$screen,$screen,$false,$true,$false))){throw 'browser misclassified'}
+$hud=[Activator]::CreateInstance($t.GetNestedType('HudHistory','NonPublic'),$true)
+$frame=[Drawing.Bitmap]::new(1440,852)
+$g=[Drawing.Graphics]::FromImage($frame)
+$font=[Drawing.Font]::new('Segoe UI',17,[Drawing.FontStyle]::Bold)
+$hudHome=[Drawing.Rectangle]::new(560,12,320,44)
+$latch=[Activator]::CreateInstance($kind,$true)
+$state=2
+$moves=0
+try{
+ for($i=0;$i -lt 48;$i++){
+  $g.Clear([Drawing.Color]::FromArgb(10+($i*17)%90,20,28))
+  for($x=($i*7)%23;$x -lt 1440;$x+=23){$g.FillRectangle([Drawing.Brushes]::White,$x,0,4,100)}
+  if($i -ge 20 -and $i -lt 32){
+   $g.FillRectangle([Drawing.Brushes]::Black,442,12,556,44)
+   $g.DrawString('SCORE   12345                 OBJECTIVE     100%',$font,[Drawing.Brushes]::White,445,16)
+  }
+  $set=New-ScanBoxes
+  $here=$slotMethod.Invoke($null,@($screen,$hudHome,$state))
+  $found=$hud.Read($frame,$screen,$screen,[Drawing.Rectangle]::Inflate($here,8,8),[IntPtr]3,$i*1200)
+  $set.AddRange($found)
+  $pick=2
+  if($set.Where({$_.IntersectsWith($hudHome)}).Count){$pick=$nearest.Invoke($null,@($screen,$hudHome,$set))}
+  $next=$latch.Resolve($state,$pick,$screen,$hudHome,$set,[IntPtr]3,$i*1200)
+  if($state -ne $next){$moves++}
+  $state=$next
+  if(($i -lt 20 -or $i -ge 36) -and $state -ne 2){throw "scene displaced island $i"}
+  if($i -ge 25 -and $i -lt 32 -and $state -eq 2){throw "HUD missed $i"}
+ }
+ if($moves -ne 2){throw "unexpected moves $moves"}
+ '48 simulated frames OK: stable motion, HUD avoidance and return'
+}finally{$font.Dispose();$g.Dispose();$frame.Dispose()}

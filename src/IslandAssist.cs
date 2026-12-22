@@ -238,11 +238,89 @@ sealed partial class IslandAssist:NativeWindow {
   }finally{frame.UnlockBits(pixels);Array.Clear(row,0,w);}
   return list;
  }
- static void InspectMonitor(Rectangle display,Rectangle area,Rectangle window,Rectangle home,Rectangle mask,Obstacles zones,double scale,bool browser,bool desktop){
+ // Render surfaces often have no accessibility tree. Keep only repeatable
+ // narrow strokes (glyphs, HUD outlines), never raw frames, between scans.
+ static bool GameSurface(string cls,Rectangle win,Rectangle display,bool caption,bool web,bool desktop){
+  if(web||desktop)return false;
+  return cls=="UnityWndClass"||cls=="UnrealWindow"||cls=="Valve001"||
+   cls.StartsWith("SDL_app")||cls.StartsWith("GLFW")||cls=="LWJGL"||
+   (!caption&&win.Contains(display));
+ }
+ static bool InstalledGame(uint pid){
+  try{
+   using(var proc=Process.GetProcessById((int)pid)){
+    string path=proc.MainModule.FileName;
+    return path.IndexOf(@"\steamapps\common\",StringComparison.OrdinalIgnoreCase)>=0||
+      path.IndexOf(@"\XboxGames\",StringComparison.OrdinalIgnoreCase)>=0;
+   }
+  }catch{return false;}
+ }
+ readonly HudHistory hud=new HudHistory();
+ sealed class HudHistory {
+  IntPtr source;
+  Rectangle bounds,viewport;
+  long last;
+  ulong[] prev,older;
+  public void Reset(){prev=older=null;}
+  static int Light(int c){return ((c&255)+2*((c>>8)&255)+((c>>16)&255))>>2;}
+  static bool Strokes(ulong bits){
+   int rows=0,hits=0;
+   while(bits!=0){
+    int row=(int)(bits&255);bits>>=8;
+    if(row==0)continue;
+    rows++;
+    while(row!=0){row&=row-1;hits++;}
+   }
+   return rows>=3&&hits>=6;
+  }
+  public List<Rectangle> Read(Bitmap frame,Rectangle display,Rectangle window,Rectangle mask,IntPtr handle,long now){
+   if(handle!=source||display!=bounds||window!=viewport||now-last>6000)Reset();
+   source=handle;bounds=display;viewport=window;last=now;
+   int w=frame.Width,h=frame.Height,cols=(w+15)/16;
+   var bits=new ulong[cols*((h+15)/16)];
+   var row=new int[w];
+   var data=frame.LockBits(new Rectangle(0,0,w,h),System.Drawing.Imaging.ImageLockMode.ReadOnly,System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+   try{
+    for(int y=1;y<h;y+=2){
+     int sy=display.Top+y;
+     if(sy<window.Top||sy>=window.Bottom)continue;
+     bool skip=sy>=mask.Top&&sy<mask.Bottom;
+     Marshal.Copy(IntPtr.Add(data.Scan0,y*data.Stride),row,0,w);
+     int start=Math.Max(4,window.Left-display.Left+4),end=Math.Min(w-4,window.Right-display.Left-4);
+     for(int x=start;x<end;x+=2){
+      if(skip&&x>=mask.Left-display.Left-4&&x<mask.Right-display.Left+4)continue;
+      int c=Light(row[x]),a=c-Light(row[x-4]);
+      if(Math.Abs(a)<54)continue;
+      int b=c-Light(row[x+4]);
+      if((a>0&&b>=54)||(a<0&&b<=-54))
+       bits[y/16*cols+x/16]|=1UL<<((y%16/2)*8+x%16/2);
+     }
+    }
+   }finally{frame.UnlockBits(data);Array.Clear(row,0,row.Length);}
+   var result=new List<Rectangle>();
+   if(older!=null){
+    for(int i=0;i<bits.Length;i++){
+     if(!Strokes(bits[i]&prev[i]&older[i]))continue;
+     int first=i;
+     while(i%cols<cols-1&&Strokes(bits[i+1]&prev[i+1]&older[i+1]))i++;
+     result.Add(new Rectangle(display.Left+first%cols*16-6,display.Top+i/cols*16-6,(i-first+1)*16+12,28));
+    }
+   }
+   older=prev;prev=bits;
+   return result;
+  }
+ }
+
+ void InspectMonitor(IntPtr game,Rectangle display,Rectangle area,Rectangle window,Rectangle home,Rectangle mask,Obstacles zones,double scale,bool browser,bool desktop){
   if(display.Width<=0||display.Height<=0||desktop)return; // shell icons are read via UIA, ignore wallpaper
   try{
    using(var frame=new Bitmap(display.Width,display.Height)){
     using(var g=Graphics.FromImage(frame))g.CopyFromScreen(display.Location,Point.Empty,display.Size);
+    if(game!=IntPtr.Zero){
+     var stable=hud.Read(frame,display,window,mask,game,placementClock.ElapsedMilliseconds);
+     zones.visual.UnionWith(stable);zones.AddRange(stable);
+     return;
+    }
     if(browser){
      int edge=(int)Math.Round(96*scale);
      var region=Rectangle.Intersect(Rectangle.Intersect(window,area),new Rectangle(home.Left-edge,area.Top,home.Width+2*edge,Math.Min(400,(int)(218*scale))));
@@ -489,7 +567,10 @@ sealed partial class IslandAssist:NativeWindow {
   bool editor=name.Equals("Codex",StringComparison.OrdinalIgnoreCase)||name.Equals("ChatGPT",StringComparison.OrdinalIgnoreCase);
   double scale=Math.Max(1,GetDpiForWindow(h)/96.0);
   bool browser=WindowClass(h).StartsWith("Chrome_",StringComparison.Ordinal)||WindowClass(h)=="MozillaWindowClass";
-  var blockers=desktop?new Obstacles():WindowZones(win,area,scale,(GetWindowLong(h,-16)&0xC00000)!=0,editor);
+  bool caption=(GetWindowLong(h,-16)&0xC00000)!=0;
+  bool game=GameSurface(WindowClass(h),win,display,caption,browser,desktop)||(!browser&&!desktop&&InstalledGame(pid));
+  var blockers=desktop||game?new Obstacles():WindowZones(win,area,scale,caption,editor);
+  if(game&&caption)blockers.Reserve(new Rectangle(win.Left,win.Top,win.Width,(int)(34*scale)));
   // Never jump to a guessed corner while waiting for the accessibility tree.
   if(busy){pending=1;return;}
   int epoch=++generation;
@@ -515,12 +596,15 @@ sealed partial class IslandAssist:NativeWindow {
       return true;
     },IntPtr.Zero);
     {
-     var items=desktop?DesktopBounds(h):ReadBounds(h,name.StartsWith("Discord",StringComparison.OrdinalIgnoreCase));
+     Obstacles items;
+     try{items=desktop?DesktopBounds(h):ReadBounds(h,name.StartsWith("Discord",StringComparison.OrdinalIgnoreCase));}
+     catch{if(!game)throw;items=new Obstacles();}
      if(browser&&epoch==generation)items=webHistory.Filter(h,win,items,placementClock.ElapsedMilliseconds);
      if(desktop)preferred=0;
      RevealCenter(blockers,area,original,items);
      if(editor)blockers.openBars.AddRange(items.openBars);
-     InspectMonitor(display,area,win,original,mask,blockers,scale,browser,desktop);
+     if(!game)hud.Reset();
+     InspectMonitor(game?h:IntPtr.Zero,display,area,win,original,mask,blockers,scale,browser,desktop);
      blockers.video.AddRange(items.video);
      blockers.AddRange(items);blockers.controls.AddRange(items.controls);
     }
@@ -539,7 +623,7 @@ sealed partial class IslandAssist:NativeWindow {
       if(preferred>0&&SafeChoice(preferred,area,original,blockers)&&distance(Slot(area,original,preferred))<=distance(exact)+16)
        result=preferred;
       if(exact.Top<=target.Top+4&&Math.Abs(exact.Left-target.Left)<=target.Width/2)result=nearest;
-      else if(epoch==generation&&fg==GetForegroundWindow())
+      else if(!game&&epoch==generation&&fg==GetForegroundWindow())
        result=Suggest(area,original,blockers,result,!desktop&&(h==fg||imageMode==2)?h:IntPtr.Zero,epoch,display);
      }else result=LeastOverlap(area,original,blockers);
     }
