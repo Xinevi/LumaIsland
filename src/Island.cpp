@@ -15885,7 +15885,7 @@ namespace Panel {
         v->rows.insert(v->rows.begin(),{UiPair(L"Местоположение · погода",L"Weather location"),-7,0});
         v->rows.push_back({UiPair(L"Вернуть Unbounded и Liquid Glass",L"Restore Unbounded and Liquid Glass"),-5,0});
         v->rows.push_back({UiPair(L"Телефоны · KDE Connect",L"Phones · KDE Connect"),-3,0});
-        v->rows.push_back({status==1?UiPair(L"Проверяем обновления…",L"Checking for updates…"):status==2?UiPair(L"Версия актуальна · 1.0.6",L"Up to date · 1.0.6"):status==3?UiPair(L"Ошибка обновления · повторить",L"Update failed · retry"):UiPair(L"Проверить обновления",L"Check for updates"),-4,status==1?4:0});
+        v->rows.push_back({status==1?UiPair(L"Проверяем обновления…",L"Checking for updates…"):status==2?UiPair(L"Версия актуальна · 1.0.7",L"Up to date · 1.0.7"):status==3?UiPair(L"Ошибка обновления · повторить",L"Update failed · retry"):UiPair(L"Проверить обновления",L"Check for updates"),-4,status==1?4:0});
     }
     v->pages=std::max(1,int(v->rows.size()+3)/4);
     v->page=page=std::clamp(page,0,v->pages-1);

@@ -14,7 +14,7 @@ using A=System.Windows.Automation.AutomationElement;
 using CT=System.Windows.Automation.ControlType;
 using Timer=System.Windows.Forms.Timer;
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
-[assembly:System.Reflection.AssemblyVersion("1.0.6.0")]
+[assembly:System.Reflection.AssemblyVersion("1.0.7.0")]
 sealed partial class IslandAssist:NativeWindow {
  const int Msg=0x8492;
  IntPtr host;

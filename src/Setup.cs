@@ -11,13 +11,13 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 [assembly:AssemblyTitle("Luma Island Setup")]
-[assembly:AssemblyVersion("1.0.6.0")]
+[assembly:AssemblyVersion("1.0.7.0")]
 
 static class Setup {
  static readonly bool Ru=System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName=="ru";
  static string Tr(string ru,string en){return Ru?ru:en;}
 
- const string VersionText="1.0.6";
+ const string VersionText="1.0.7";
 #if SANDBOX
  const string Name="LumaIsland.SetupTest";
  static readonly bool Sandbox=true;
